@@ -7,18 +7,25 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 
-PROJECT_ROOT = Path(__file__).resolve().parent
-DATA_DIR = PROJECT_ROOT / "data"
-TMP_DIR = DATA_DIR / "tmp"
-DATA_DIR.mkdir(parents=True, exist_ok=True)
-TMP_DIR.mkdir(parents=True, exist_ok=True)
-
-# Keep temp files neatly inside the app's local data/tmp directory
-os.environ.setdefault("TEMP", str(TMP_DIR))
-os.environ.setdefault("TMP", str(TMP_DIR))
-os.environ.setdefault("PYTHONUTF8", "1")
-if str(PROJECT_ROOT) not in sys.path:
+IS_FROZEN = getattr(sys, "frozen", False)
+PROJECT_ROOT = Path(sys.executable).resolve().parent if IS_FROZEN else Path(__file__).resolve().parent
+if not IS_FROZEN and str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+
+os.environ.setdefault("PYTHONUTF8", "1")
+if IS_FROZEN:
+    _qt_plugins = Path(getattr(sys, "_MEIPASS", PROJECT_ROOT)) / "PySide6" / "plugins"
+    if _qt_plugins.exists():
+        os.environ["QT_PLUGIN_PATH"] = str(_qt_plugins)
+        os.environ["QT_QPA_PLATFORM_PLUGIN_PATH"] = str(_qt_plugins / "platforms")
+
+from src.config import ASSETS_DIR, DATA_DIR
+
+if not IS_FROZEN:
+    TMP_DIR = DATA_DIR / "tmp"
+    TMP_DIR.mkdir(parents=True, exist_ok=True)
+    os.environ.setdefault("TEMP", str(TMP_DIR))
+    os.environ.setdefault("TMP", str(TMP_DIR))
 
 
 def _log(msg: str) -> None:
@@ -30,7 +37,7 @@ def _log(msg: str) -> None:
 
 
 def main() -> int:
-    from PySide6 import QtCore, QtNetwork, QtWidgets
+    from PySide6 import QtCore, QtGui, QtNetwork, QtWidgets
     from src.pet_window import JingJingPetWindow
 
     QtWidgets.QApplication.setHighDpiScaleFactorRoundingPolicy(
@@ -40,9 +47,12 @@ def main() -> int:
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName("JingJingPet")
     app.setApplicationDisplayName("鲸鲸 · 深海蓝鲸娘 AI 桌宠")
+    ico_path = ASSETS_DIR / "jingjing.ico"
+    if ico_path.exists():
+        app.setWindowIcon(QtGui.QIcon(str(ico_path)))
 
     # Single-instance guard: double-clicking 鲸鲸桌宠.exe again summons & highlights existing pet
-    server_name = "JingJingDesktopPetSingleInstanceV1"
+    server_name = os.environ.get("JINGJING_IPC_NAME", "JingJingDesktopPetSingleInstanceV1")
     probe = QtNetwork.QLocalSocket()
     probe.connectToServer(server_name)
     if probe.waitForConnected(250):

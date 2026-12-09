@@ -6,11 +6,14 @@
 
 **会偷拖 Windows 原生桌面图标 · 0 占用识别当前应用抓摸鱼 · 狂炫白米饭计 Token · 贱萌斗嘴还能干活的独立桌面小祖宗**
 
-[![Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6?logo=windows&logoColor=white)](https://github.com/WenNinghan/Big-feiyu)
+[![Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6?logo=windows&logoColor=white)](https://github.com/WenNinghan/Big-feiyu/releases/latest)
+[![Release v1.0.0](https://img.shields.io/github/v/release/WenNinghan/Big-feiyu?color=FF6B9D&label=Download%20APP)](https://github.com/WenNinghan/Big-feiyu/releases/latest)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![PySide6](https://img.shields.io/badge/GUI-PySide6%2060FPS-41CD52?logo=qt&logoColor=white)](https://doc.qt.io/qtforpython-6/)
 [![DeepSeek / Ollama](https://img.shields.io/badge/LLM-DeepSeek%20%7C%20OpenAI%20%7C%20Ollama-4D6BFE)](https://api.deepseek.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F5C542.svg)](LICENSE)
+
+<h3>⬇️ <a href="https://github.com/WenNinghan/Big-feiyu/releases/latest">点击下载 Windows 独立桌面 APP（免装 Python · 双击即玩！）</a></h3>
 
 </div>
 
@@ -47,7 +50,18 @@
 
 ## 🚀 快速开始（Windows 10 / 11）
 
-### 1. 克隆仓库并安装依赖
+### 方式一：直接下载独立桌面 APP（推荐 · 无需安装 Python！）
+
+前往 [**Releases 最新版本页**](https://github.com/WenNinghan/Big-feiyu/releases/latest) 下载任一版本：
+
+- **✨ 单文件绿色 APP（最省事）**：下载 `Big-feiyu-v1.0.0-Windows-SingleApp.exe` → **直接双击运行**，无需解压、无需环境！
+- **⚡ 秒开便携压缩包（推荐常驻）**：下载 `Big-feiyu-v1.0.0-Windows-Portable.zip` → 解压后双击 `鲸鲸桌宠.exe`，每次启动 <1 秒！
+
+> 🛡️ **Windows 首次运行提示说明**：由于个人开源软件未购买商业代码签名证书，Windows SmartScreen 首次可能会弹出「Windows 已保护你的电脑」提示，点击 **「更多信息」→「仍要运行」** 即可（全部源码 100% 公开可查，并附带 `SHA256SUMS.txt` 校验码）。
+
+---
+
+### 方式二：从源码运行（开发者 / 二次开发）
 
 ```bash
 git clone https://github.com/WenNinghan/Big-feiyu.git
@@ -59,17 +73,12 @@ python -m venv .venv
 
 # 安装核心依赖（仅 PySide6 / openai / Pillow，极速安装）
 pip install -r requirements.txt
+
+# 启动鲸鲸（或直接双击根目录的 鲸鲸桌宠.exe）
+python main.py
 ```
 
-### 2. 启动鲸鲸 🐳
-
-- **方式 A（推荐，无黑框独立桌面应用）**：直接双击项目根目录的 **`鲸鲸桌宠.exe`**（或 `启动鲸鲸.bat`）
-- **方式 B（命令行启动）**：
-  ```bash
-  python main.py
-  ```
-
-> 💡 如需重新编译自定义图标版 `鲸鲸桌宠.exe`，直接运行 `python scripts/build_app.py` 即可（调用 Windows 系统自带 .NET `csc.exe`，无需安装额外编译工具）。
+> 💡 如需自己重新打包免 Python 的独立 Windows Release，运行 `python scripts/build_release.py` 即可一键生成单文件 EXE 与便携 ZIP。
 
 ---
 

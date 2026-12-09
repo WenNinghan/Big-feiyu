@@ -3,16 +3,36 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-ASSETS_DIR = PROJECT_ROOT / "assets"
+IS_FROZEN = getattr(sys, "frozen", False)
+BUNDLE_ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent)) if IS_FROZEN else Path(__file__).resolve().parent.parent
+PROJECT_ROOT = Path(sys.executable).resolve().parent if IS_FROZEN else Path(__file__).resolve().parent.parent
+ASSETS_DIR = BUNDLE_ROOT / "assets"
 SPRITES_DIR = ASSETS_DIR / "sprites"
 REFERENCE_DIR = ASSETS_DIR / "reference"
-DATA_DIR = PROJECT_ROOT / "data"
+
+
+def _resolve_data_dir() -> Path:
+    """Use portable ./data beside the app if writable, else fallback to %LOCALAPPDATA%\\Big-feiyu\\data."""
+    candidate = PROJECT_ROOT / "data"
+    try:
+        candidate.mkdir(parents=True, exist_ok=True)
+        probe = candidate / ".write_probe"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink(missing_ok=True)
+        return candidate
+    except Exception:
+        fallback = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Big-feiyu" / "data"
+        fallback.mkdir(parents=True, exist_ok=True)
+        return fallback
+
+
+DATA_DIR = _resolve_data_dir()
 TEMP_AUDIO_DIR = DATA_DIR / "audio_cache"
 
 CONFIG_FILE = DATA_DIR / "config.json"

@@ -395,9 +395,11 @@ class SettingsDialog(QtWidgets.QDialog):
 
     def _apply_autostart_reg(self, enable: bool) -> None:
         try:
+            import sys
             import winreg
-            from .config import PROJECT_ROOT
-            exe = PROJECT_ROOT / "鲸鲸桌宠.exe"
+            from pathlib import Path
+            from .config import IS_FROZEN, PROJECT_ROOT
+            exe = Path(sys.executable).resolve() if IS_FROZEN else (PROJECT_ROOT / "鲸鲸桌宠.exe")
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_SET_VALUE) as k:
                 if enable and exe.exists():
                     winreg.SetValueEx(k, "JingJingPet", 0, winreg.REG_SZ, f'"{exe}"')
