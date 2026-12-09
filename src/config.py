@@ -43,36 +43,49 @@ PROVIDER_PRESETS: dict[str, dict[str, str]] = {
     "DeepSeek": {
         "base_url": "https://api.deepseek.com",
         "model": "deepseek-chat",
+        "api_format": "openai",
         "env_key": "DEEPSEEK_API_KEY",
+    },
+    "Anthropic 兼容 (Messages / Claude)": {
+        "base_url": "https://api.anthropic.com",
+        "model": "claude-3-5-haiku-latest",
+        "api_format": "anthropic",
+        "env_key": "ANTHROPIC_API_KEY",
     },
     "OpenAI": {
         "base_url": "https://api.openai.com/v1",
         "model": "gpt-4o-mini",
+        "api_format": "openai",
         "env_key": "OPENAI_API_KEY",
     },
     "Gemini (OpenAI兼容)": {
         "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
         "model": "gemini-2.5-flash",
+        "api_format": "openai",
         "env_key": "GEMINI_API_KEY",
     },
     "硅基流动 SiliconFlow": {
         "base_url": "https://api.siliconflow.cn/v1",
         "model": "deepseek-ai/DeepSeek-V3",
+        "api_format": "openai",
         "env_key": "SILICONFLOW_API_KEY",
     },
     "通义千问 DashScope": {
         "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
         "model": "qwen-plus",
+        "api_format": "openai",
         "env_key": "DASHSCOPE_API_KEY",
     },
     "本地 Ollama": {
         "base_url": "http://127.0.0.1:11434/v1",
         "model": "qwen2.5:7b",
+        "api_format": "openai",
         "env_key": "",
     },
     "自定义 OpenAI 兼容": {
         "base_url": "https://api.deepseek.com",
         "model": "deepseek-chat",
+        "api_format": "openai",
         "env_key": "",
     },
 }
@@ -97,9 +110,11 @@ DEFAULT_PERSONA_PROMPT = """你是「鲸鲸」（民间爱称“蓝色大肥鱼 
 @dataclass
 class PetConfig:
     provider: str = "DeepSeek"
+    api_format: str = "openai"  # "openai" (/chat/completions) | "anthropic" (/v1/messages)
     api_base_url: str = "https://api.deepseek.com"
     api_key: str = ""
     model: str = "deepseek-chat"
+    saved_models: list[str] = field(default_factory=list)
     temperature: float = 0.92
     user_nickname: str = "主人"
     persona_prompt: str = DEFAULT_PERSONA_PROMPT
@@ -139,7 +154,7 @@ class PetConfig:
         env_name = preset.get("env_key", "")
         if env_name and os.environ.get(env_name):
             return os.environ[env_name].strip()
-        for fallback in ("DEEPSEEK_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"):
+        for fallback in ("DEEPSEEK_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"):
             if os.environ.get(fallback):
                 return os.environ[fallback].strip()
         if self.provider == "本地 Ollama":

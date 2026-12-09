@@ -105,11 +105,18 @@ ACTIVITY_CHOICES = [
 ]
 
 
+API_FORMAT_CHOICES = [
+    ("OpenAI 兼容 (/chat/completions)", "openai"),
+    ("Anthropic Messages (/v1/messages)", "anthropic"),
+]
+
+
 class SettingsDialog(QtWidgets.QDialog):
-    """Configure LLM provider, persona, voice, global hotkey, and autonomy."""
+    """Configure LLM provider, API format, model list, persona, voice, global hotkey, and autonomy."""
 
     settings_saved = QtCore.Signal()
     _test_result_sig = QtCore.Signal(bool, str)
+    _models_result_sig = QtCore.Signal(bool, list, str)
 
     def __init__(
         self,
@@ -123,9 +130,10 @@ class SettingsDialog(QtWidgets.QDialog):
         self.mind = mind
         self.brain = brain
         self.setWindowTitle("鲸鲸桌宠 · 设置中心 ✦")
-        self.resize(540, 580)
+        self.resize(560, 600)
         self.setStyleSheet(DIALOG_STYLE)
         self._test_result_sig.connect(self._on_test_result)
+        self._models_result_sig.connect(self._on_models_result)
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -147,17 +155,44 @@ class SettingsDialog(QtWidgets.QDialog):
             self.cb_provider.setCurrentIndex(idx)
         self.cb_provider.currentTextChanged.connect(self._on_provider_changed)
 
+        self.cb_api_format = QtWidgets.QComboBox()
+        fmt_sel = 0
+        for i, (lbl, val) in enumerate(API_FORMAT_CHOICES):
+            self.cb_api_format.addItem(lbl, val)
+            if val == getattr(self.config, "api_format", "openai"):
+                fmt_sel = i
+        self.cb_api_format.setCurrentIndex(fmt_sel)
+
         self.ed_base_url = QtWidgets.QLineEdit(self.config.api_base_url)
         self.ed_api_key = QtWidgets.QLineEdit(self.config.api_key)
         self.ed_api_key.setEchoMode(QtWidgets.QLineEdit.Password)
         env_hint = ""
         if os.environ.get("DEEPSEEK_API_KEY"):
             env_hint = "（留空将自动使用系统环境变量 DEEPSEEK_API_KEY）"
+        elif os.environ.get("ANTHROPIC_API_KEY"):
+            env_hint = "（留空将自动使用系统环境变量 ANTHROPIC_API_KEY）"
         elif os.environ.get("OPENAI_API_KEY"):
             env_hint = "（留空将自动使用系统环境变量 OPENAI_API_KEY）"
         self.ed_api_key.setPlaceholderText(f"输入 API Key {env_hint}")
 
-        self.ed_model = QtWidgets.QLineEdit(self.config.model)
+        # Editable model dropdown + 1-click live model fetcher!
+        self.cb_model = QtWidgets.QComboBox()
+        self.cb_model.setEditable(True)
+        model_pool: list[str] = []
+        for m in [self.config.model, *(getattr(self.config, "saved_models", []) or [])]:
+            ms = str(m).strip()
+            if ms and ms not in model_pool:
+                model_pool.append(ms)
+        self.cb_model.addItems(model_pool)
+        self.cb_model.setCurrentText(self.config.model)
+
+        self.btn_fetch_models = QtWidgets.QPushButton("🔄 拉取模型")
+        self.btn_fetch_models.setToolTip("从当前 API Base URL 自动获取所有可用模型列表供下拉切换")
+        self.btn_fetch_models.clicked.connect(self._run_fetch_models)
+        model_row = QtWidgets.QHBoxLayout()
+        model_row.addWidget(self.cb_model, 1)
+        model_row.addWidget(self.btn_fetch_models)
+
         self.sp_temp = QtWidgets.QDoubleSpinBox()
         self.sp_temp.setRange(0.1, 1.5)
         self.sp_temp.setSingleStep(0.05)
@@ -166,15 +201,16 @@ class SettingsDialog(QtWidgets.QDialog):
         self.btn_test = QtWidgets.QPushButton("✨ 测试模型连接")
         self.btn_test.clicked.connect(self._run_test)
         self.lbl_test_status = QtWidgets.QLabel(
-            "✦ 已检测到环境变量密钥，可直接测试或开聊！" if self.config.effective_api_key() else "未填写 Key 时将自动使用本地离线人设"
+            "✦ 已配置密钥，可直接测试连接或随时下拉切换模型！" if self.config.effective_api_key() else "未填写 Key 时将自动使用本地离线人设"
         )
         self.lbl_test_status.setWordWrap(True)
         self.lbl_test_status.setStyleSheet("color:#9CD6FF; font-size:11.5px;")
 
         f1.addRow("模型平台预设：", self.cb_provider)
+        f1.addRow("接口协议格式：", self.cb_api_format)
         f1.addRow("API Base URL：", self.ed_base_url)
         f1.addRow("API Key：", self.ed_api_key)
-        f1.addRow("模型名称：", self.ed_model)
+        f1.addRow("模型名称：", model_row)
         f1.addRow("温度 (活泼度)：", self.sp_temp)
         f1.addRow("", self.btn_test)
         f1.addRow("", self.lbl_test_status)
@@ -331,13 +367,23 @@ class SettingsDialog(QtWidgets.QDialog):
         preset = PROVIDER_PRESETS.get(provider)
         if preset:
             self.ed_base_url.setText(preset["base_url"])
-            self.ed_model.setText(preset["model"])
+            self.cb_model.setCurrentText(preset["model"])
+            fmt = preset.get("api_format", "openai")
+            for i in range(self.cb_api_format.count()):
+                if self.cb_api_format.itemData(i) == fmt:
+                    self.cb_api_format.setCurrentIndex(i)
+                    break
 
     def _apply_form_to_config(self) -> None:
         self.config.provider = self.cb_provider.currentText()
+        self.config.api_format = str(self.cb_api_format.currentData() or "openai")
         self.config.api_base_url = self.ed_base_url.text().strip()
         self.config.api_key = self.ed_api_key.text().strip()
-        self.config.model = self.ed_model.text().strip()
+        self.config.model = self.cb_model.currentText().strip()
+        items = [self.cb_model.itemText(i).strip() for i in range(self.cb_model.count()) if self.cb_model.itemText(i).strip()]
+        if self.config.model and self.config.model not in items:
+            items.insert(0, self.config.model)
+        self.config.saved_models = items[:40]
         self.config.temperature = float(self.sp_temp.value())
         self.config.pet_scale = self.sl_scale.value() / 100.0
         mods, key = self.cb_hotkey.currentData()
@@ -361,6 +407,33 @@ class SettingsDialog(QtWidgets.QDialog):
         self.config.voice_name = str(self.cb_voice.currentData())
         self.config.user_nickname = self.ed_nick.text().strip() or "主人"
         self.config.persona_prompt = self.ed_persona.toPlainText().strip() or DEFAULT_PERSONA_PROMPT
+
+    def _run_fetch_models(self) -> None:
+        self._apply_form_to_config()
+        self.btn_fetch_models.setEnabled(False)
+        self.lbl_test_status.setStyleSheet("color:#9CD6FF; font-size:11.5px;")
+        self.lbl_test_status.setText("正在拉取当前中转站可用模型列表…")
+
+        def _worker() -> None:
+            ok, models, msg = self.brain.fetch_available_models()
+            self._models_result_sig.emit(ok, models, msg)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_models_result(self, ok: bool, models: list, msg: str) -> None:
+        self.btn_fetch_models.setEnabled(True)
+        color = "#86F5B8" if ok else "#FF9AA2"
+        self.lbl_test_status.setStyleSheet(f"color:{color}; font-size:11.5px;")
+        self.lbl_test_status.setText(msg)
+        if ok and models:
+            cur = self.cb_model.currentText().strip()
+            self.cb_model.clear()
+            self.cb_model.addItems(models)
+            if cur in models:
+                self.cb_model.setCurrentText(cur)
+            elif cur:
+                self.cb_model.insertItem(0, cur)
+                self.cb_model.setCurrentIndex(0)
 
     def _run_test(self) -> None:
         self._apply_form_to_config()

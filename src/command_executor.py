@@ -390,10 +390,10 @@ def parse_local_command(text: str) -> Optional[dict[str, Any]]:
             return {"name": "open_folder", "args": {"target": target}}
         return {"name": "open_app", "args": {"app": target}}
 
-    # Pet positioning, autonomy & quiet mode commands (covers colloquial phrasing like 滚去右下方趴着玩)
-    if any(k in t for k in ("左下", "左下方", "左下角", "左边角落")):
+    # Pet positioning, autonomy & quiet mode commands (covers colloquial phrasing like 跑去左边玩去 / 滚去右下方趴着玩)
+    if any(k in t for k in ("左下", "左下方", "左下角", "左边角落", "去左边", "跑去左边", "左边玩", "左边坐", "左面")):
         return {"name": "pet_action", "args": {"action": "dock_bl"}}
-    if any(k in t for k in ("右下", "右下方", "右下角", "右边角落")):
+    if any(k in t for k in ("右下", "右下方", "右下角", "右边角落", "去右边", "跑去右边", "右边玩", "右边坐", "右面")):
         return {"name": "pet_action", "args": {"action": "dock_br"}}
     if any(k in t for k in ("自己玩", "自己去玩", "自由活动", "随便玩", "去玩吧", "撒欢")):
         return {"name": "pet_action", "args": {"action": "free_play"}}

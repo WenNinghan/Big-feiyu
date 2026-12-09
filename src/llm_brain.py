@@ -5,6 +5,8 @@ import json
 import random
 import re
 import threading
+import urllib.error
+import urllib.request
 from datetime import datetime
 from typing import Any, Callable, Optional
 
@@ -60,6 +62,12 @@ class JingJingBrain:
         self._busy_thought = False
         self._lock = threading.Lock()
 
+    def _has_credentials(self) -> bool:
+        return bool(self.config.effective_api_key()) or self.config.provider == "本地 Ollama"
+
+    def _is_anthropic(self) -> bool:
+        return str(getattr(self.config, "api_format", "openai")).strip().lower() == "anthropic"
+
     def _make_client(self):
         from openai import OpenAI
 
@@ -68,6 +76,150 @@ class JingJingBrain:
             return None
         base_url = self.config.api_base_url.strip() or "https://api.deepseek.com"
         return OpenAI(api_key=api_key, base_url=base_url, timeout=30.0)
+
+    def _anthropic_endpoint(self, suffix: str) -> str:
+        base = (self.config.api_base_url.strip() or "https://api.anthropic.com").rstrip("/")
+        if base.endswith("/v1/messages"):
+            return base if suffix == "/v1/messages" else base[: -len("/v1/messages")] + suffix
+        if base.endswith("/v1"):
+            return base + (suffix[3:] if suffix.startswith("/v1") else suffix)
+        return base + suffix
+
+    def _anthropic_complete(
+        self,
+        messages: list[dict[str, str]],
+        max_tokens: int,
+        temperature: Optional[float],
+    ) -> tuple[str, int]:
+        """Native Anthropic Messages API (/v1/messages) call with zero extra dependencies."""
+        api_key = self.config.effective_api_key()
+        if not api_key:
+            raise RuntimeError("未配置 API Key")
+
+        sys_parts: list[str] = []
+        anth_msgs: list[dict[str, str]] = []
+        for m in messages:
+            role = m.get("role", "user")
+            content = (m.get("content", "") or "").strip()
+            if not content:
+                continue
+            if role == "system":
+                sys_parts.append(content)
+                continue
+            arole = "assistant" if role == "assistant" else "user"
+            # Anthropic Messages strictly requires alternating user/assistant turns
+            if anth_msgs and anth_msgs[-1]["role"] == arole:
+                anth_msgs[-1]["content"] += "\n" + content
+            else:
+                anth_msgs.append({"role": arole, "content": content})
+        if not anth_msgs or anth_msgs[0]["role"] != "user":
+            anth_msgs.insert(0, {"role": "user", "content": "你好"})
+
+        payload: dict[str, Any] = {
+            "model": self.config.model.strip(),
+            "max_tokens": max(128, int(max_tokens)),
+            "messages": anth_msgs,
+        }
+        if sys_parts:
+            payload["system"] = "\n\n".join(sys_parts)
+        if temperature is not None:
+            payload["temperature"] = max(0.0, min(1.0, float(temperature)))
+
+        url = self._anthropic_endpoint("/v1/messages")
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "x-api-key": api_key,
+                "anthropic-version": "2023-06-01",
+                "User-Agent": "Big-feiyu-Desktop-Pet/1.0",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="ignore")[:260]
+            raise RuntimeError(f"HTTP {exc.code}: {detail}") from exc
+
+        blocks = data.get("content", [])
+        texts: list[str] = []
+        if isinstance(blocks, list):
+            for b in blocks:
+                if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str):
+                    texts.append(b["text"])
+        elif isinstance(blocks, str):
+            texts.append(blocks)
+
+        usage = data.get("usage") or {}
+        toks = int(usage.get("input_tokens", 0) or 0) + int(usage.get("output_tokens", 0) or 0)
+        return "".join(texts).strip(), toks
+
+    def _chat_complete(
+        self,
+        messages: list[dict[str, str]],
+        max_tokens: int = 512,
+        temperature: Optional[float] = None,
+    ) -> tuple[str, int]:
+        """Unified LLM completion supporting both OpenAI Chat Completions and Anthropic Messages."""
+        if self._is_anthropic():
+            return self._anthropic_complete(messages, max_tokens=max_tokens, temperature=temperature)
+
+        client = self._make_client()
+        if client is None:
+            raise RuntimeError("未配置 API Key")
+        is_reasoner = "reasoner" in self.config.model.lower() or "r1" in self.config.model.lower()
+        kwargs: dict[str, Any] = {
+            "model": self.config.model,
+            "messages": messages,
+            "max_tokens": max(1800, max_tokens) if is_reasoner else max_tokens,
+        }
+        if not is_reasoner and temperature is not None:
+            kwargs["temperature"] = float(temperature)
+        resp = client.chat.completions.create(**kwargs)
+        usage = getattr(resp, "usage", None)
+        toks = int(getattr(usage, "total_tokens", 0) or 0) if usage is not None else 0
+        raw = (resp.choices[0].message.content or "").strip()
+        return raw, toks
+
+    def fetch_available_models(self) -> tuple[bool, list[str], str]:
+        """Fetch live model IDs from {base_url}/v1/models for 1-click dropdown switching."""
+        api_key = self.config.effective_api_key()
+        if not api_key and self.config.provider != "本地 Ollama":
+            return False, [], "请先填写 API Key 再拉取模型列表。"
+        base = (self.config.api_base_url.strip() or "https://api.deepseek.com").rstrip("/")
+        if base.endswith("/v1/messages"):
+            url = base[: -len("/messages")] + "/models"
+        elif base.endswith("/v1"):
+            url = base + "/models"
+        else:
+            url = base + "/v1/models"
+        headers = {
+            "User-Agent": "Big-feiyu-Desktop-Pet/1.0",
+            "anthropic-version": "2023-06-01",
+        }
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+            headers["x-api-key"] = api_key
+        try:
+            req = urllib.request.Request(url, headers=headers, method="GET")
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            models = sorted({
+                str(item.get("id", "")).strip()
+                for item in data.get("data", [])
+                if isinstance(item, dict) and item.get("id")
+            })
+            if not models:
+                return False, [], "接口返回成功，但模型列表为空（请手动输入模型名）。"
+            return True, models, f"成功拉取 {len(models)} 个可用模型！可直接下拉切换~"
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="ignore")[:180]
+            return False, [], f"拉取失败 (HTTP {exc.code})：{detail}"
+        except Exception as exc:
+            return False, [], f"拉取失败：{exc}"
 
     def _time_context(self) -> str:
         now = datetime.now()
@@ -144,13 +296,7 @@ class JingJingBrain:
         on_done: Callable[[dict[str, Any]], None],
     ) -> None:
         self.mind.add_chat("user", user_text)
-        client = None
-        try:
-            client = self._make_client()
-        except Exception:
-            client = None
-
-        if client is None:
+        if not self._has_credentials():
             res = self._offline_chat(user_text, desktop_context)
             self._apply_chat_result(res)
             on_done(res)
@@ -159,8 +305,7 @@ class JingJingBrain:
         messages: list[dict[str, str]] = [
             {"role": "system", "content": self._build_system_prompt(desktop_context)}
         ]
-        # Format past assistant turns in matching compact JSON so DeepSeek stays 100% consistent
-        # and NEVER triggers its constrained-decoder whitespace-runaway bug!
+        # Format past assistant turns in matching compact JSON so LLMs stay 100% consistent
         for item in self.mind.chat_history[-11:-1]:
             role = item.get("role", "user")
             content = (item.get("content", "") or "").strip()
@@ -177,26 +322,16 @@ class JingJingBrain:
         messages.append({"role": "user", "content": user_text})
 
         try:
-            is_reasoner = "reasoner" in self.config.model.lower() or "r1" in self.config.model.lower()
-            kwargs: dict[str, Any] = {
-                "model": self.config.model,
-                "messages": messages,
-                "max_tokens": 1800 if is_reasoner else 512,
-            }
-            if not is_reasoner:
-                kwargs["temperature"] = float(self.config.temperature)
+            max_tok = 1024 if self._is_anthropic() else 512
+            raw, toks = self._chat_complete(messages, max_tokens=max_tok, temperature=float(self.config.temperature))
+            if toks > 0:
+                self.mind.total_tokens_eaten += toks
 
-            # Avoid DeepSeek's response_format=json_object whitespace runaway bug; parse JSON robustly instead
-            resp = client.chat.completions.create(**kwargs)
-            usage = getattr(resp, "usage", None)
-            if usage is not None and getattr(usage, "total_tokens", None):
-                self.mind.total_tokens_eaten += int(usage.total_tokens)
-
-            raw = (resp.choices[0].message.content or "").strip()
             # One automatic retry if upstream returned empty content
             if not raw:
-                resp = client.chat.completions.create(**kwargs)
-                raw = (resp.choices[0].message.content or "").strip()
+                raw, toks2 = self._chat_complete(messages, max_tokens=max_tok, temperature=float(self.config.temperature))
+                if toks2 > 0:
+                    self.mind.total_tokens_eaten += toks2
 
             parsed = _extract_json_block(raw)
             if parsed and isinstance(parsed.get("reply"), str) and parsed["reply"].strip():
@@ -215,7 +350,7 @@ class JingJingBrain:
             else:
                 res = self._offline_chat(user_text, desktop_context)
         except Exception as exc:
-            err_short = str(exc)[:85]
+            err_short = str(exc)[:110]
             fallback = self._offline_chat(user_text, desktop_context)
             fallback["reply"] = f"{fallback['reply']}\n（小声：连不上网线大脑了呜呜…{err_short}）"
             res = fallback
@@ -280,13 +415,7 @@ class JingJingBrain:
         on_done: Callable[[dict[str, Any]], None],
     ) -> None:
         try:
-            client = None
-            try:
-                client = self._make_client()
-            except Exception:
-                client = None
-
-            if client is None:
+            if not self._has_credentials():
                 res = self._offline_thought(obs)
                 self._record_thought(res, obs)
                 on_done(res)
@@ -319,21 +448,14 @@ class JingJingBrain:
                 '"emotion": "smug|happy|pout|shy|think|excited|sleepy|playful 之一"}'
             )
 
-            is_reasoner = "reasoner" in self.config.model.lower() or "r1" in self.config.model.lower()
-            th_kwargs: dict[str, Any] = {
-                "model": self.config.model,
-                "messages": [{"role": "user", "content": prompt}],
-                "max_tokens": 1200 if is_reasoner else 320,
-            }
-            if not is_reasoner:
-                th_kwargs["temperature"] = 0.96
-            resp = client.chat.completions.create(**th_kwargs)
+            raw, toks = self._chat_complete(
+                [{"role": "user", "content": prompt}],
+                max_tokens=640 if self._is_anthropic() else 320,
+                temperature=0.95,
+            )
+            if toks > 0:
+                self.mind.total_tokens_eaten += toks
 
-            usage = getattr(resp, "usage", None)
-            if usage is not None and getattr(usage, "total_tokens", None):
-                self.mind.total_tokens_eaten += int(usage.total_tokens)
-
-            raw = (resp.choices[0].message.content or "").strip()
             parsed = _extract_json_block(raw)
             if parsed and isinstance(parsed.get("thought"), str):
                 action = str(parsed.get("action", "smug_tease"))
@@ -395,13 +517,7 @@ class JingJingBrain:
             "inspect_ui": f"主人当前开着应用界面，你凑到真实界面元素{names_str}旁边好奇猛瞅并准备犀利吐槽主人在干嘛！",
         }.get(activity_kind, f"你正在和界面上的{names_str}互动搞事！")
 
-        client = None
-        try:
-            client = self._make_client()
-        except Exception:
-            client = None
-
-        if client is None:
+        if not self._has_credentials():
             res = self._offline_icon_activity(activity_kind, icon_names)
             self._record_thought(res, {"active_app": names_str})
             on_done(res)
@@ -414,13 +530,14 @@ class JingJingBrain:
                 "请用鲸鲸可爱又贱兮兮、活力爆棚、像 Doro/塔菲一样爱耍赖斗嘴的语气，说一句超级鲜活好笑的话（20~60字），并附一句极短内心OS。\n"
                 '只输出 JSON：{"thought": "...", "speak": "...", "emotion": "smug|excited|playful|pout"}'
             )
-            resp = client.chat.completions.create(
-                model=self.config.model,
-                messages=[{"role": "user", "content": prompt}],
-                temperature=0.98,
-                max_tokens=170,
+            raw, toks = self._chat_complete(
+                [{"role": "user", "content": prompt}],
+                max_tokens=480 if self._is_anthropic() else 170,
+                temperature=0.95,
             )
-            parsed = _extract_json_block((resp.choices[0].message.content or "").strip())
+            if toks > 0:
+                self.mind.total_tokens_eaten += toks
+            parsed = _extract_json_block(raw)
             if parsed and parsed.get("speak"):
                 emo = str(parsed.get("emotion", "smug")).lower()
                 if emo not in EMOTION_STATES:
@@ -442,17 +559,15 @@ class JingJingBrain:
 
     def test_connection(self) -> tuple[bool, str]:
         try:
-            client = self._make_client()
-            if client is None:
+            if not self._has_credentials():
                 return False, "未填写 API Key（也未检测到环境变量）。"
-            resp = client.chat.completions.create(
-                model=self.config.model,
-                messages=[{"role": "user", "content": "用鲸鲸可爱又贱兮兮、像塔菲和Doro一样爱斗嘴的语气打个20字以内的招呼"}],
-                max_tokens=60,
+            msg, _ = self._chat_complete(
+                [{"role": "user", "content": "用鲸鲸可爱又贱兮兮、像塔菲和Doro一样爱斗嘴的语气打个20字以内的招呼"}],
+                max_tokens=360,
                 temperature=0.95,
             )
-            msg = (resp.choices[0].message.content or "").strip()
-            return True, f"连接成功！鲸鲸回应：{msg}"
+            proto = "Anthropic Messages" if self._is_anthropic() else "OpenAI 兼容"
+            return True, f"连接成功（{proto} · {self.config.model}）！鲸鲸回应：{msg}"
         except Exception as exc:
             return False, f"连接失败：{exc}"
 
