@@ -1,0 +1,12 @@
+# Core runtime dependencies for 鲸鲸 (Big-feiyu) Windows AI Desktop Pet
+PySide6>=6.6.0
+openai>=1.40.0
+Pillow>=10.0.0
+
+# Optional: online neural TTS (disabled by default; leave commented or install if desired)
+# edge-tts>=6.1.12
+
+# Optional: only needed if re-running scripts/process_sprites.py or promo/render_promo.py
+# numpy>=1.26.0
+# scipy>=1.11.0
+# opencv-python>=4.8.0

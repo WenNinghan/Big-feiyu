@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+env/
+
+# User runtime data, API keys, chat history & caches (NEVER commit!)
+data/
+.env
+.env.*
+*.log
+
+# Large local media & raw uncropped working sheets
+assets/raw/
+assets/reference/user_ref.jpg
+promo/*.mp4
+promo/*.wav
+promo/*.png
+
+# User custom voice packs (keep folder placeholders only)
+assets/voice_clips/*
+!assets/voice_clips/.gitkeep
+promo/custom_voices/*
+!promo/custom_voices/.gitkeep
+
+# OS / IDE clutter
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
