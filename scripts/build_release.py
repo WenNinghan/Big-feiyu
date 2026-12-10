@@ -14,7 +14,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 MAIN_PY = PROJECT_ROOT / "main.py"
 ICON_ICO = PROJECT_ROOT / "assets" / "jingjing.ico"
@@ -36,8 +36,8 @@ EXCLUDES = [
 VERSION_INFO_TEMPLATE = """# UTF-8
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(1, 0, 0, 0),
-    prodvers=(1, 0, 0, 0),
+    filevers=(1, 1, 0, 0),
+    prodvers=(1, 1, 0, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -52,12 +52,12 @@ VSVersionInfo(
         [
           StringStruct('CompanyName', 'Big-feiyu Open Source'),
           StringStruct('FileDescription', '鲸鲸 · DeepSeek 蓝色大肥鱼 AI 桌面宠物'),
-          StringStruct('FileVersion', '1.0.0.0'),
+          StringStruct('FileVersion', '1.1.0.0'),
           StringStruct('InternalName', 'JingJingPet'),
           StringStruct('LegalCopyright', 'MIT License'),
           StringStruct('OriginalFilename', '鲸鲸桌宠.exe'),
           StringStruct('ProductName', 'Big-feiyu 鲸鲸桌宠'),
-          StringStruct('ProductVersion', '1.0.0')
+          StringStruct('ProductVersion', '1.1.0')
         ]
       )
     ]),
@@ -122,13 +122,13 @@ def run_pyinstaller(mode: str, work_dir: Path, dist_dir: Path, ver_file: Path) -
 def zip_portable_dir(folder: Path, zip_out: Path) -> None:
     """Package the --onedir folder cleanly into a ready-to-unzip Windows portable archive."""
     readme_txt = (
-        "🐳 鲸鲸 · DeepSeek 蓝色大肥鱼 AI 桌面宠物 (Big-feiyu v1.0.0 绿色免安装版)\r\n"
+        f"🐳 鲸鲸 · DeepSeek 蓝色大肥鱼 AI 桌面宠物 (Big-feiyu v{VERSION} 绿色免安装版)\r\n"
         "=====================================================================\r\n\r\n"
         "1. 无需安装 Python！解压后直接双击「鲸鲸桌宠.exe」即可在桌面领养鲸鲸。\r\n"
-        "2. 单击鲸鲸：展开自适应深海星环菜单（喂吃白饭 / 偷拖图标 / 跳房子 / 攀岩 / 左下右下坐着）。\r\n"
-        "3. 双击鲸鲸 或 按 Alt+J：呼出聊天框，点击右上角「⚙」填入 DeepSeek API Key 或切换本地 Ollama。\r\n"
-        "4. 如 Windows Defender 首次弹出“未知发布者”蓝屏提示（开源免费软件未购商业签名属正常现象），\r\n"
-        "   点击「更多信息」→「仍要运行」即可。\r\n\r\n"
+        "2. 单击鲸鲸：展开深海星环（喂白饭 / 偷拖图标 / 偷看屏幕 / 问剪贴板 / 25分番茄钟 / 今日日报）。\r\n"
+        "3. 双击鲸鲸 或 按 Alt+J：呼出流式打字机聊天框，点「⚙」可配置 DeepSeek / Anthropic / Ollama。\r\n"
+        "4. 真人原声语音包：将 .wav/.mp3 语音切片放入同目录 voice_clips/<pat|rice|pout|smug|cinema>/ 即可自动触发！\r\n"
+        "5. 如 Windows Defender 首次弹出未知发布者提示，点击「更多信息」→「仍要运行」即可。\r\n\r\n"
         "开源主页与源码：https://github.com/WenNinghan/Big-feiyu\r\n"
     )
     (folder / "使用说明.txt").write_text(readme_txt, encoding="utf-8")

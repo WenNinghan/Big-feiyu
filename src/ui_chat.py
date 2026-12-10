@@ -158,6 +158,7 @@ class ChatPanelWindow(QtWidgets.QWidget):
         self.resize(400, 520)
         self._drag_pos: QtCore.QPoint | None = None
         self._active_tab = "chat"
+        self._streaming_text: str = ""
         self._build_ui()
         self.refresh_all()
 
@@ -262,7 +263,7 @@ class ChatPanelWindow(QtWidgets.QWidget):
         self.browser.setOpenExternalLinks(False)
         lay.addWidget(self.browser, 1)
 
-        # ---- Quick Action Chips (2 tidy rows for icon parkour & teasing!) ----
+        # ---- Quick Action Chips (3 tidy rows: core play, icon parkour, & AI efficiency superpower tools!) ----
         chips_grid = QtWidgets.QGridLayout()
         chips_grid.setSpacing(5)
         chip_defs = [
@@ -274,6 +275,10 @@ class ChatPanelWindow(QtWidgets.QWidget):
             ("🏃 偷拖图标", "drag_icon"),
             ("🦘 跳房子", "hop_icons"),
             ("🧗 图标攀岩", "climb_icon"),
+            ("👀 偷看屏幕", "peek_screen"),
+            ("📋 问剪贴板", "ask_clipboard"),
+            ("🍅 番茄钟", "start_pomodoro"),
+            ("📊 今日日报", "daily_report"),
         ]
         for idx, (label, act) in enumerate(chip_defs):
             b = QtWidgets.QPushButton(label)
@@ -344,6 +349,14 @@ class ChatPanelWindow(QtWidgets.QWidget):
     def set_thinking(self, thinking: bool) -> None:
         self.btn_send.setEnabled(not thinking)
         self.btn_send.setText("思考…" if thinking else "发送")
+        if not thinking:
+            self._streaming_text = ""
+
+    def set_streaming_preview(self, partial_text: str) -> None:
+        """Render live SSE typewriter bubble inside the chat log as tokens arrive!"""
+        self._streaming_text = partial_text.strip()
+        if self._active_tab == "chat" and self.isVisible():
+            self.refresh_content()
 
     def refresh_all(self) -> None:
         self.lbl_sub.setText(f"{self.mind.affinity_title()} · 快捷键 {self.config.hotkey_display()}")
@@ -399,6 +412,21 @@ class ChatPanelWindow(QtWidgets.QWidget):
                             f"<span style='color:#F2F8FF;'>{body}</span>"
                             "</td><td width='12%'></td></tr></table>"
                         )
+            if self._streaming_text:
+                sbody = (
+                    self._streaming_text
+                    .replace("&", "&amp;")
+                    .replace("<", "&lt;")
+                    .replace(">", "&gt;")
+                    .replace("\n", "<br>")
+                )
+                html_parts.append(
+                    "<table width='100%' cellspacing='0' cellpadding='0' style='margin-bottom:8px;'><tr>"
+                    "<td width='88%' bgcolor='#1A3A72' style='padding:8px 10px;border:1px solid #8CD6FF;'>"
+                    "<span style='font-size:10.5px;color:#FFE299;font-weight:bold;'>🫧 鲸鲸 ✦ · 正在嘴炮…</span><br>"
+                    f"<span style='color:#FFFFFF;'>{sbody} <span style='color:#8CE0FF;'>▌</span></span>"
+                    "</td><td width='12%'></td></tr></table>"
+                )
             html_parts.append("</div>")
             self.browser.setHtml("".join(html_parts))
         else:

@@ -34,6 +34,68 @@ AUTONOMOUS_ACTIONS = {
 }
 
 
+def extract_streaming_reply(raw: str) -> str:
+    """Incrementally extract the clean human-facing `"reply"` string from a partial JSON stream.
+
+    - Never leaks raw JSON braces/keys to the user while tokens stream in!
+    - Properly decodes JSON escapes (\\n, \\", \\\\, \\uXXXX) as they arrive.
+    - If the model responds in plain text instead of JSON, streams it directly.
+    """
+    s = raw.lstrip()
+    if s.startswith("```"):
+        nl = s.find("\n")
+        if nl == -1:
+            return ""
+        s = s[nl + 1 :].lstrip()
+    if not s:
+        return ""
+    if not s.startswith("{"):
+        return s.rstrip("`")
+
+    m = re.search(r'"reply"\s*:\s*"', s)
+    if not m:
+        return ""
+
+    i = m.end()
+    n = len(s)
+    out: list[str] = []
+    while i < n:
+        ch = s[i]
+        if ch == '"':
+            break
+        if ch == "\\":
+            if i + 1 >= n:
+                break  # Incomplete escape at stream tail; wait for next chunk
+            nxt = s[i + 1]
+            if nxt == "n":
+                out.append("\n")
+                i += 2
+            elif nxt == "t":
+                out.append("\t")
+                i += 2
+            elif nxt == "r":
+                i += 2
+            elif nxt in ('"', "\\", "/"):
+                out.append(nxt)
+                i += 2
+            elif nxt == "u":
+                if i + 6 <= n:
+                    try:
+                        out.append(chr(int(s[i + 2 : i + 6], 16)))
+                    except Exception:
+                        pass
+                    i += 6
+                else:
+                    break  # Wait for remaining hex digits
+            else:
+                out.append(nxt)
+                i += 2
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
 def _extract_json_block(text: str) -> Optional[dict[str, Any]]:
     text = text.strip()
     try:
@@ -157,6 +219,148 @@ class JingJingBrain:
         toks = int(usage.get("input_tokens", 0) or 0) + int(usage.get("output_tokens", 0) or 0)
         return "".join(texts).strip(), toks
 
+    def _anthropic_stream_complete(
+        self,
+        messages: list[dict[str, Any]],
+        max_tokens: int,
+        temperature: Optional[float],
+        on_delta: Optional[Callable[[str], None]] = None,
+    ) -> tuple[str, int]:
+        """True SSE streaming call for Anthropic Messages API (/v1/messages), supporting text & Vision blocks."""
+        api_key = self.config.effective_api_key()
+        if not api_key:
+            raise RuntimeError("未配置 API Key")
+
+        sys_parts: list[str] = []
+        anth_msgs: list[dict[str, Any]] = []
+        for m in messages:
+            role = m.get("role", "user")
+            content = m.get("content", "")
+            if role == "system":
+                if isinstance(content, str) and content.strip():
+                    sys_parts.append(content.strip())
+                continue
+            if isinstance(content, str) and not content.strip():
+                continue
+            arole = "assistant" if role == "assistant" else "user"
+            if (
+                anth_msgs
+                and anth_msgs[-1]["role"] == arole
+                and isinstance(anth_msgs[-1]["content"], str)
+                and isinstance(content, str)
+            ):
+                anth_msgs[-1]["content"] += "\n" + content
+            else:
+                anth_msgs.append({"role": arole, "content": content})
+        if not anth_msgs or anth_msgs[0]["role"] != "user":
+            anth_msgs.insert(0, {"role": "user", "content": "你好"})
+
+        payload: dict[str, Any] = {
+            "model": self.config.model.strip(),
+            "max_tokens": max(128, int(max_tokens)),
+            "messages": anth_msgs,
+            "stream": True,
+        }
+        if sys_parts:
+            payload["system"] = "\n\n".join(sys_parts)
+        if temperature is not None:
+            payload["temperature"] = max(0.0, min(1.0, float(temperature)))
+
+        url = self._anthropic_endpoint("/v1/messages")
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "text/event-stream",
+                "x-api-key": api_key,
+                "anthropic-version": "2023-06-01",
+                "User-Agent": "Big-feiyu-Desktop-Pet/1.1",
+            },
+            method="POST",
+        )
+        texts: list[str] = []
+        in_toks = 0
+        out_toks = 0
+        try:
+            with urllib.request.urlopen(req, timeout=35) as resp:
+                for raw_line in resp:
+                    line = raw_line.decode("utf-8", errors="ignore").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if not data_str or data_str == "[DONE]":
+                        continue
+                    try:
+                        evt = json.loads(data_str)
+                    except Exception:
+                        continue
+                    etype = evt.get("type", "")
+                    if etype == "message_start":
+                        u = (evt.get("message") or {}).get("usage") or {}
+                        in_toks = int(u.get("input_tokens", 0) or 0)
+                    elif etype == "content_block_delta":
+                        delta = evt.get("delta") or {}
+                        if delta.get("type") == "text_delta" and isinstance(delta.get("text"), str):
+                            chunk = delta["text"]
+                            texts.append(chunk)
+                            if on_delta is not None:
+                                on_delta(chunk)
+                    elif etype == "message_delta":
+                        u = evt.get("usage") or {}
+                        if u.get("output_tokens"):
+                            out_toks = int(u.get("output_tokens", 0) or 0)
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="ignore")[:260]
+            raise RuntimeError(f"HTTP {exc.code}: {detail}") from exc
+
+        return "".join(texts).strip(), (in_toks + out_toks)
+
+    def _chat_stream_complete(
+        self,
+        messages: list[dict[str, Any]],
+        max_tokens: int = 512,
+        temperature: Optional[float] = None,
+        on_delta: Optional[Callable[[str], None]] = None,
+    ) -> tuple[str, int]:
+        """Unified SSE streaming completion for both OpenAI and Anthropic protocols."""
+        if self._is_anthropic():
+            return self._anthropic_stream_complete(messages, max_tokens=max_tokens, temperature=temperature, on_delta=on_delta)
+
+        client = self._make_client()
+        if client is None:
+            raise RuntimeError("未配置 API Key")
+        is_reasoner = "reasoner" in self.config.model.lower() or "r1" in self.config.model.lower()
+        kwargs: dict[str, Any] = {
+            "model": self.config.model,
+            "messages": messages,
+            "max_tokens": max(1800, max_tokens) if is_reasoner else max_tokens,
+            "stream": True,
+        }
+        if not is_reasoner and temperature is not None:
+            kwargs["temperature"] = float(temperature)
+
+        try:
+            stream = client.chat.completions.create(**kwargs, stream_options={"include_usage": True})
+        except Exception:
+            stream = client.chat.completions.create(**kwargs)
+
+        texts: list[str] = []
+        toks = 0
+        for chunk in stream:
+            usage = getattr(chunk, "usage", None)
+            if usage is not None and getattr(usage, "total_tokens", None):
+                toks = int(usage.total_tokens)
+            choices = getattr(chunk, "choices", None) or []
+            if choices:
+                delta = getattr(choices[0], "delta", None)
+                piece = getattr(delta, "content", None) if delta is not None else None
+                if isinstance(piece, str) and piece:
+                    texts.append(piece)
+                    if on_delta is not None:
+                        on_delta(piece)
+        return "".join(texts).strip(), toks
+
     def _chat_complete(
         self,
         messages: list[dict[str, str]],
@@ -264,8 +468,8 @@ class JingJingBrain:
             '- set_reminder: {"minutes": 5, "message": "提醒内容"}\n'
             '- take_screenshot: {}\n'
             '- find_files: {"keyword": "关键词", "scope": "desktop|ai项目"}\n'
-            '- pet_action: {"action": "dock_bl|dock_br|free_play|quiet_mode|talk_more|climb_icon|hop_icons|drag_icon|lean_icon|feed_rice|meme_skit|restore_icons|sleep|recall_home"}\n'
-            '  (说明：dock_bl=去屏幕左下角乖乖坐着, dock_br=去右下角乖乖坐着, free_play=自由去玩, quiet_mode=闭嘴安静模式, talk_more=恢复说话)\n'
+            '- pet_action: {"action": "dock_bl|dock_br|free_play|quiet_mode|talk_more|climb_icon|hop_icons|drag_icon|lean_icon|feed_rice|meme_skit|restore_icons|sleep|recall_home|peek_screen|ask_clipboard|start_pomodoro|daily_report"}\n'
+            '  (说明：dock_bl=去左下角坐着, dock_br=去右下角坐着, free_play=自由去玩, quiet_mode=闭嘴安静, peek_screen=偷看屏幕锐评, ask_clipboard=解释剪贴板, start_pomodoro=开启25分钟番茄钟, daily_report=打开今日摸鱼吃米日报)\n'
             '- run_shell_confirm: {"command": "需要用户弹窗确认才运行的PowerShell命令"}\n\n'
             "【回复格式要求】\n"
             "必须只输出纯 JSON 对象（不要 markdown 围栏和额外解释）：\n"
@@ -282,10 +486,12 @@ class JingJingBrain:
         user_text: str,
         desktop_context: str,
         on_done: Callable[[dict[str, Any]], None],
+        on_partial: Optional[Callable[[str], None]] = None,
+        display_user_text: str = "",
     ) -> None:
         threading.Thread(
             target=self._chat_worker,
-            args=(user_text, desktop_context, on_done),
+            args=(user_text, desktop_context, on_done, on_partial, display_user_text),
             daemon=True,
         ).start()
 
@@ -294,15 +500,17 @@ class JingJingBrain:
         user_text: str,
         desktop_context: str,
         on_done: Callable[[dict[str, Any]], None],
+        on_partial: Optional[Callable[[str], None]] = None,
+        display_user_text: str = "",
     ) -> None:
-        self.mind.add_chat("user", user_text)
+        self.mind.add_chat("user", display_user_text or user_text)
         if not self._has_credentials():
             res = self._offline_chat(user_text, desktop_context)
             self._apply_chat_result(res)
             on_done(res)
             return
 
-        messages: list[dict[str, str]] = [
+        messages: list[dict[str, Any]] = [
             {"role": "system", "content": self._build_system_prompt(desktop_context)}
         ]
         # Format past assistant turns in matching compact JSON so LLMs stay 100% consistent
@@ -323,7 +531,29 @@ class JingJingBrain:
 
         try:
             max_tok = 1024 if self._is_anthropic() else 512
-            raw, toks = self._chat_complete(messages, max_tokens=max_tok, temperature=float(self.config.temperature))
+            acc: list[str] = []
+            last_emitted = ""
+
+            def _on_delta(piece: str) -> None:
+                nonlocal last_emitted
+                acc.append(piece)
+                if on_partial is not None:
+                    vis = extract_streaming_reply("".join(acc))
+                    if vis and vis != last_emitted:
+                        last_emitted = vis
+                        on_partial(vis)
+
+            try:
+                raw, toks = self._chat_stream_complete(
+                    messages,
+                    max_tokens=max_tok,
+                    temperature=float(self.config.temperature),
+                    on_delta=_on_delta,
+                )
+            except Exception:
+                # Graceful fallback to non-streaming if a custom relay disables SSE
+                raw, toks = self._chat_complete(messages, max_tokens=max_tok, temperature=float(self.config.temperature))
+
             if toks > 0:
                 self.mind.total_tokens_eaten += toks
 
@@ -337,9 +567,8 @@ class JingJingBrain:
             if parsed and isinstance(parsed.get("reply"), str) and parsed["reply"].strip():
                 res = self._normalize_chat_result(parsed, from_llm=True)
             elif raw:
-                # Model answered in plain text instead of JSON — still use its real witty reply cleanly!
                 res = {
-                    "reply": raw[:220],
+                    "reply": raw[:260],
                     "emotion": self._infer_emotion(raw),
                     "mood_delta": 2,
                     "affinity_delta": 1,
@@ -357,6 +586,150 @@ class JingJingBrain:
 
         self._apply_chat_result(res)
         on_done(res)
+
+    # ---------------- On-Demand Multimodal Vision Peek & Clipboard Quick-Ask ----------------
+    def peek_screen_async(
+        self,
+        img_b64: str,
+        app_title: str,
+        user_question: str,
+        on_done: Callable[[dict[str, Any]], None],
+        on_partial: Optional[Callable[[str], None]] = None,
+    ) -> None:
+        threading.Thread(
+            target=self._peek_screen_worker,
+            args=(img_b64, app_title, user_question, on_done, on_partial),
+            daemon=True,
+        ).start()
+
+    def _peek_screen_worker(
+        self,
+        img_b64: str,
+        app_title: str,
+        user_question: str,
+        on_done: Callable[[dict[str, Any]], None],
+        on_partial: Optional[Callable[[str], None]] = None,
+    ) -> None:
+        q = user_question.strip() or f"主人刚让你偷看一眼当前窗口「{app_title}」的画面，请犀利又可爱地吐槽/点评你看到的真实内容（如果看到代码报错或难点，毒舌之余顺手给出超准的解决思路！）"
+        self.mind.add_chat("user", f"👀 [偷看屏幕 · {app_title[:24]}] {user_question.strip() or '看看我屏幕上在干嘛！'}")
+
+        if not self._has_credentials():
+            res = {
+                "reply": f"诶嘿？虽然我还没接上云端多模态大眼睛，但我知道你开着「{app_title[:24]}」哦！快去 ⚙ 设置里接上带视觉的模型，本鲸就能直接盯着你画面精准毒舌啦~ 👀",
+                "emotion": "smug",
+                "mood_delta": 2,
+                "affinity_delta": 1,
+                "remember": "",
+                "tool_call": None,
+                "from_llm": False,
+            }
+            self._apply_chat_result(res)
+            on_done(res)
+            return
+
+        sys_prompt = (
+            f"{self.config.persona_prompt}\n\n"
+            "【特别任务：多模态偷看主人屏幕】\n"
+            "你刚收到主人主动分享的一张当前窗口截图。请**精准指出截图里真实看到的细节**（例如具体报错信息、游戏画面、网页标题、代码、聊天内容），"
+            "用鲸鲸可爱又贱萌的口吻给出犀利吐槽或一针见血的帮助（2~4句，45~140字）。\n"
+            "只输出纯 JSON：{\"reply\": \"...\", \"emotion\": \"smug|excited|pout|happy|think|cinema\"}"
+        )
+        if self._is_anthropic():
+            user_content: Any = [
+                {
+                    "type": "image",
+                    "source": {"type": "base64", "media_type": "image/jpeg", "data": img_b64},
+                },
+                {"type": "text", "text": q},
+            ]
+        else:
+            user_content = [
+                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{img_b64}"}},
+                {"type": "text", "text": q},
+            ]
+
+        messages: list[dict[str, Any]] = [
+            {"role": "system", "content": sys_prompt},
+            {"role": "user", "content": user_content},
+        ]
+
+        try:
+            acc: list[str] = []
+            last_emitted = ""
+
+            def _on_delta(piece: str) -> None:
+                nonlocal last_emitted
+                acc.append(piece)
+                if on_partial is not None:
+                    vis = extract_streaming_reply("".join(acc))
+                    if vis and vis != last_emitted:
+                        last_emitted = vis
+                        on_partial(vis)
+
+            raw, toks = self._chat_stream_complete(messages, max_tokens=900, temperature=0.85, on_delta=_on_delta)
+            if toks > 0:
+                self.mind.total_tokens_eaten += toks
+            parsed = _extract_json_block(raw)
+            if parsed and isinstance(parsed.get("reply"), str) and parsed["reply"].strip():
+                res = self._normalize_chat_result(parsed, from_llm=True)
+            elif raw:
+                res = {
+                    "reply": raw[:300],
+                    "emotion": self._infer_emotion(raw),
+                    "mood_delta": 3,
+                    "affinity_delta": 2,
+                    "remember": "",
+                    "tool_call": None,
+                    "from_llm": True,
+                }
+            else:
+                raise RuntimeError("模型未返回视觉回复")
+        except Exception as exc:
+            err_s = str(exc)
+            if any(k in err_s.lower() for k in ("image", "vision", "multimodal", "unsupported", "400", "422")):
+                msg = (
+                    f"呜呜，当前模型「{self.config.model}」没长多模态大眼睛（暂不支持看图）！\n"
+                    f"去 ⚙ 设置里换成支持视觉的模型（如 Claude / Gemini / GPT-4o / Qwen-VL / GLM-V）就能让我精准锐评你屏幕啦~ 👀"
+                )
+            else:
+                msg = f"偷看屏幕时网线打结啦呜呜…（{err_s[:90]}）"
+            res = {
+                "reply": msg,
+                "emotion": "pout",
+                "mood_delta": 0,
+                "affinity_delta": 0,
+                "remember": "",
+                "tool_call": None,
+                "from_llm": False,
+            }
+
+        self._apply_chat_result(res)
+        on_done(res)
+
+    def explain_clipboard_async(
+        self,
+        clip_text: str,
+        on_done: Callable[[dict[str, Any]], None],
+        on_partial: Optional[Callable[[str], None]] = None,
+    ) -> None:
+        snippet = clip_text.strip()[:1800]
+        prompt = (
+            "主人刚刚复制了下面这段剪贴板内容丢给你帮忙处理：\n"
+            f"```\n{snippet}\n```\n"
+            "请自动判断这是什么内容：\n"
+            "- 如果是报错日志/代码：先用鲸鲸贱萌口吻轻吐一句槽，再直接给出**准确原因和精简修复方案**；\n"
+            "- 如果是外语/论文片段：给出自然顺畅的中文翻译 + 一句鲸鲸风格精辟总结；\n"
+            "- 如果是日常聊天/文案/资讯：给出一针见血的毒舌神评或帮主人出主意！\n"
+            "控制在 180 字以内，干货满满又保持大肥鱼可爱贱萌人设！"
+        )
+        preview = snippet.replace("\n", " ")[:48] + ("…" if len(snippet) > 48 else "")
+        self.chat_async(
+            prompt,
+            "剪贴板快问助手模式",
+            on_done=on_done,
+            on_partial=on_partial,
+            display_user_text=f"📋 [剪贴板快问] {preview}",
+        )
 
     def _normalize_chat_result(self, parsed: dict[str, Any], from_llm: bool) -> dict[str, Any]:
         emotion = str(parsed.get("emotion", "smug")).lower()

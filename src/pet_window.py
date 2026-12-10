@@ -18,6 +18,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from .command_executor import DesktopCommandExecutor, parse_local_command
 from .config import MindState, PetConfig, SPRITES_DIR
+from .daily_report import DailyReportDialog, DailyStats
 from .desktop_scanner import (
     AppWindow,
     DesktopIcon,
@@ -25,9 +26,13 @@ from .desktop_scanner import (
     get_user_idle_seconds,
 )
 from .event_watcher import WinEventAppWatcher
+from .fullscreen_guard import FullscreenAutoHideGuard
 from .hotkey_win32 import GlobalHotkeyFilter
 from .llm_brain import JingJingBrain
 from .particles import ParticleSystem
+from .pomodoro_widget import OceanPomodoroPill
+from .screen_vision import capture_screen_for_vision
+from .sfx_engine import SfxAndVoicePackEngine
 from .sprite_manager import SpriteDirector
 from .ui_bubble import SpeechBubbleWindow
 from .ui_chat import ChatPanelWindow
@@ -71,6 +76,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
     """Frameless transparent 60 FPS animated desktop pet window for 鲸鲸."""
 
     _chat_done_sig = QtCore.Signal(dict)
+    _chat_partial_sig = QtCore.Signal(str)
     _thought_done_sig = QtCore.Signal(dict)
     _icon_react_sig = QtCore.Signal(dict)
     _scene_ready_sig = QtCore.Signal(object, str)
@@ -81,9 +87,11 @@ class JingJingPetWindow(QtWidgets.QWidget):
         super().__init__(None)
         self.config = PetConfig.load()
         self.mind = MindState.load()
+        self.daily_stats = DailyStats.load()
         self.sprites = SpriteDirector()
         self.particles = ParticleSystem()
         self.brain = JingJingBrain(self.config, self.mind)
+        self.sfx = SfxAndVoicePackEngine(self.config)
         self.voice = VoiceEngine(self.config)
         self.voice.on_speaking_changed = lambda s: self._speaking_sig.emit(s)
 
@@ -99,6 +107,9 @@ class JingJingPetWindow(QtWidgets.QWidget):
 
         # Companion windows
         self.bubble = SpeechBubbleWindow()
+        self.pomodoro = OceanPomodoroPill()
+        self.pomodoro.finished.connect(self._on_pomodoro_finished)
+        self.pomodoro.cancelled.connect(self._on_pomodoro_cancelled)
         self.radial_menu = RadialActionWheel()
         self.radial_menu.action_chosen.connect(self._on_radial_action)
         self.chat_panel = ChatPanelWindow(self.config, self.mind)
@@ -112,11 +123,15 @@ class JingJingPetWindow(QtWidgets.QWidget):
 
         # Thread-safe signal routing
         self._chat_done_sig.connect(self._on_chat_reply)
+        self._chat_partial_sig.connect(self._on_chat_stream_partial)
         self._thought_done_sig.connect(self._on_autonomous_thought)
         self._icon_react_sig.connect(self._on_icon_reaction)
         self._scene_ready_sig.connect(self._on_scene_switched)
         self._stt_done_sig.connect(self._on_stt_result)
         self._speaking_sig.connect(self._on_speaking_state)
+        self._last_stream_ui_ts = 0.0
+        self._last_tokens_snapshot = int(self.mind.total_tokens_eaten)
+        self._pomo_was_visible_before_fs = False
 
         # Safe Desktop Command & Reminder Executor
         self._last_user_chat_text = ""
@@ -228,6 +243,22 @@ class JingJingPetWindow(QtWidgets.QWidget):
         self.app_watcher.active_context_changed.connect(self._on_win_focus_changed)
         self.app_watcher.start()
         QtCore.QTimer.singleShot(350, lambda: self.scene.refresh_async(self._screen_area()))
+
+        # Fullscreen Game / Video / PPT Auto-Hide Guard (Win32 SHQueryUserNotificationState!)
+        self.fs_guard = FullscreenAutoHideGuard(
+            enabled=getattr(self.config, "fullscreen_autohide", True),
+            parent=self,
+        )
+        self.fs_guard.fullscreen_entered.connect(self._on_fullscreen_entered)
+        self.fs_guard.fullscreen_exited.connect(self._on_fullscreen_exited)
+        self.fs_guard.start()
+
+        # Lightweight 10-second Daily Activity Tracker (0 extra scanning cost; auto-saves every 60s)
+        self._stats_tick_count = 0
+        self._stats_timer = QtCore.QTimer(self)
+        self._stats_timer.setInterval(10000)
+        self._stats_timer.timeout.connect(self._on_daily_stats_tick)
+        self._stats_timer.start()
 
         QtCore.QTimer.singleShot(650, self._greet_on_launch)
 
@@ -456,6 +487,11 @@ class JingJingPetWindow(QtWidgets.QWidget):
         menu.addAction("🍚 喂大肥鱼吃白饭", self.feed_white_rice)
         menu.addAction("🎭 触发大肥鱼整活名梗", self.trigger_meme_skit)
         menu.addSeparator()
+        menu.addAction("👀 偷看屏幕多模态吐槽", self.peek_screen_now)
+        menu.addAction("📋 剪贴板快问（翻译/排错/点评）", self.ask_clipboard_now)
+        menu.addAction("🍅 开启 25 分钟海洋番茄钟", lambda: self.start_pomodoro(25))
+        menu.addAction("📊 查看今日摸鱼 & 吃米日报", self.open_daily_report)
+        menu.addSeparator()
         menu.addAction("🛋 倚靠桌面图标坐下", self.start_lean_icon)
         menu.addAction("🏃 偷拖桌面图标玩", self.start_drag_icon)
         menu.addAction("🦘 在桌面图标上跳房子", self.start_hop_icons)
@@ -504,6 +540,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
             self.bubble.hide()
 
         snap = self._get_fresh_scene()
+        self.sfx.play_event("wheel")
         self.sprites.trigger_squash(1.08, 0.93)
         self.particles.emit_stars(self.width() * 0.5, self.height() * 0.5, 6)
         self.radial_menu.open_around(
@@ -557,6 +594,20 @@ class JingJingPetWindow(QtWidgets.QWidget):
             self.recall_home()
         elif act == "open_settings":
             self.open_settings_dialog()
+        elif act == "peek_screen":
+            self.peek_screen_now()
+        elif act == "ask_clipboard":
+            self.ask_clipboard_now()
+        elif act == "start_pomodoro":
+            self.start_pomodoro(25)
+        elif act.startswith("pomodoro:"):
+            try:
+                mins = int(act.split(":", 1)[1])
+            except Exception:
+                mins = 25
+            self.start_pomodoro(mins)
+        elif act == "daily_report":
+            self.open_daily_report()
 
     # ---------------- Position Docking, Free-Play & Chattiness Controls ----------------
     def dock_bottom_left(self, silent: bool = False) -> None:
@@ -651,6 +702,9 @@ class JingJingPetWindow(QtWidgets.QWidget):
         self.mind.rice_bowls_fed += 1
         self.mind.recent_rice_streak += 1
         self.mind.snacks_fed += 1
+        self.daily_stats.ensure_today()
+        self.daily_stats.rice_bowls += 1
+        self.daily_stats.save()
         self.mind.mood += 9
         self.mind.affinity += 3
         self.mind.energy += 24
@@ -658,6 +712,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
         self.chat_panel.refresh_all()
 
         bowls = self.mind.rice_bowls_fed
+        self.sfx.play_event("rice")
         self.particles.emit_rice_bowl(self.width() * 0.5, self.height() * 0.46)
         self.sprites.trigger_squash(1.14, 0.87)
 
@@ -701,6 +756,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
         if skit == "server_busy":
             self.state = "SERVER_BUSY"
             self.state_timer = 5.4
+            self.sfx.play_event("pout", fallback_sfx="splash")
             self.particles.emit_server_busy(self.width() * 0.5, self.height() * 0.36)
             self.say(
                 "⚠ 服务器繁忙，请稍后重试……（小声：其实是本鲸算力烧冒烟想去吃白饭了，测完告诉我略略略~）",
@@ -710,6 +766,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
         elif skit == "cinema":
             self.state = "CINEMA"
             self.state_timer = 5.2
+            self.sfx.play_event("cinema")
             self.sprites.trigger_bounce(-2.2)
             self.particles.emit_stars(self.width() * 0.5, self.height() * 0.38, 12)
             self.say(
@@ -758,9 +815,12 @@ class JingJingPetWindow(QtWidgets.QWidget):
         speak_voice: bool = False,
         duration_ms: int = 7400,
     ) -> None:
+        if self.fs_guard.is_hidden_for_fullscreen:
+            return
         self.emotion = emotion
         self.bubble.show_message(text, emotion=emotion, is_thought=is_thought, duration_ms=duration_ms)
-        self.bubble.follow_anchor(self.geometry(), self._screen_geom())
+        anchor = self.geometry().adjusted(0, -64, 0, 0) if self.pomodoro.isVisible() else self.geometry()
+        self.bubble.follow_anchor(anchor, self._screen_geom())
         if not is_thought:
             if speak_voice and self.config.voice_enabled:
                 self.voice.speak(text)
@@ -821,6 +881,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
         self._register_hotkey()
         self._sync_mind_timer()
         self._rebuild_tray_menu()
+        self.fs_guard.set_enabled(getattr(self.config, "fullscreen_autohide", True))
         self.chat_panel.refresh_all()
         self.pos_x, self.pos_y = self._clamp_pet_pos(self.pos_x, self.pos_y)
         self.move(int(self.pos_x), int(self.pos_y))
@@ -890,20 +951,65 @@ class JingJingPetWindow(QtWidgets.QWidget):
         return "；".join(parts)
 
     def handle_user_chat(self, user_text: str) -> None:
+        # Check if user explicitly asked for instant Screen Vision Peek / Clipboard / Pomodoro / Daily Report
+        local_cmd = parse_local_command(user_text)
+        if local_cmd and local_cmd.get("name") == "pet_action":
+            act = str((local_cmd.get("args") or {}).get("action", ""))
+            if act == "peek_screen":
+                self.peek_screen_now(user_question=user_text)
+                return
+            if act == "ask_clipboard":
+                self.ask_clipboard_now()
+                return
+            if act == "daily_report":
+                self.open_daily_report()
+                return
+
         self._last_user_chat_text = user_text
+        self.daily_stats.ensure_today()
+        self.daily_stats.chats_count += 1
         self._cancel_icon_activities(restore_if_dragging=True)
         self.state = "THINK"
-        self.state_timer = 18.0
+        self.state_timer = 22.0
         self.emotion = "think"
         self.chat_panel.set_thinking(True)
         self.chat_panel.refresh_all()
-        self.bubble.show_message("唔…让本鲸想想怎么优雅地嘴炮回去…", emotion="think", is_thought=True, duration_ms=12000)
-        self.bubble.follow_anchor(self.geometry(), self._screen_geom())
+        self.bubble.show_message("唔…让本鲸想想怎么优雅地嘴炮回去…", emotion="think", is_thought=True, duration_ms=14000)
+        anchor = self.geometry().adjusted(0, -64, 0, 0) if self.pomodoro.isVisible() else self.geometry()
+        self.bubble.follow_anchor(anchor, self._screen_geom())
 
         ctx = self._build_desktop_context()
-        self.brain.chat_async(user_text, ctx, lambda res: self._chat_done_sig.emit(res))
+        self.brain.chat_async(
+            user_text,
+            ctx,
+            on_done=lambda res: self._chat_done_sig.emit(res),
+            on_partial=lambda txt: self._chat_partial_sig.emit(txt),
+        )
+
+    def _on_chat_stream_partial(self, partial_text: str) -> None:
+        """Throttled 60fps-safe live SSE typewriter update for both Chat Panel and floating Bubble."""
+        now = time.monotonic()
+        if now - self._last_stream_ui_ts < 0.055:
+            return
+        self._last_stream_ui_ts = now
+        self.chat_panel.set_streaming_preview(partial_text)
+        if not self.fs_guard.is_hidden_for_fullscreen:
+            self.bubble.update_streaming_text(partial_text, emotion="talk")
+            anchor = self.geometry().adjusted(0, -64, 0, 0) if self.pomodoro.isVisible() else self.geometry()
+            self.bubble.follow_anchor(anchor, self._screen_geom())
+            if self.state == "THINK":
+                self.state = "TALK"
+
+    def _sync_daily_tokens(self) -> None:
+        cur = int(self.mind.total_tokens_eaten)
+        delta = cur - self._last_tokens_snapshot
+        if delta > 0:
+            self.daily_stats.ensure_today()
+            self.daily_stats.tokens_eaten += delta
+        self._last_tokens_snapshot = cur
 
     def _on_chat_reply(self, res: dict[str, Any]) -> None:
+        self._sync_daily_tokens()
         self.chat_panel.set_thinking(False)
         reply = res.get("reply", "")
         emotion = res.get("emotion", "smug")
@@ -999,6 +1105,162 @@ class JingJingPetWindow(QtWidgets.QWidget):
             self.handle_user_chat("大肥鱼鲸鲸，你今天是不是又圆润了一点呀？")
         elif action == "think_now":
             self._trigger_autonomous_thought(force=True)
+        elif action == "peek_screen":
+            self.peek_screen_now()
+        elif action == "ask_clipboard":
+            self.ask_clipboard_now()
+        elif action == "start_pomodoro":
+            self.start_pomodoro(25)
+        elif action == "daily_report":
+            self.open_daily_report()
+
+    # ---------------- v1.1.0 Superpowers: Vision Peek, Clipboard, Pomodoro, Daily Report, Fullscreen ----------------
+    def peek_screen_now(self, user_question: str = "") -> None:
+        """Privacy-safe on-demand screen capture + multimodal witty critique / bug help."""
+        self.sfx.play_event("peek")
+        self.radial_menu.hide()
+        self._cancel_icon_activities(restore_if_dragging=True)
+        self.daily_stats.ensure_today()
+        self.daily_stats.peeks_count += 1
+        self._last_user_chat_text = ""
+
+        # Briefly hide own bubble so screenshot sees user's real screen cleanly
+        self.bubble.hide()
+        QtWidgets.QApplication.processEvents()
+        try:
+            img_b64, title, _w, _h = capture_screen_for_vision(max_side=1024, quality=76)
+        except Exception as exc:
+            self.say(f"呜哇，没抓到屏幕画面…（{str(exc)[:60]}）", emotion="pout", duration_ms=4200)
+            return
+
+        self.state = "THINK"
+        self.state_timer = 24.0
+        self.emotion = "think"
+        self.chat_panel.set_thinking(True)
+        self.chat_panel.refresh_all()
+        self.bubble.show_message(f"👀 正在悄悄偷看「{title[:18]}」的画面…", emotion="think", is_thought=True, duration_ms=14000)
+        anchor = self.geometry().adjusted(0, -64, 0, 0) if self.pomodoro.isVisible() else self.geometry()
+        self.bubble.follow_anchor(anchor, self._screen_geom())
+        self.particles.emit_stars(self.width() * 0.5, self.height() * 0.35, 7)
+
+        self.brain.peek_screen_async(
+            img_b64=img_b64,
+            app_title=title,
+            user_question=user_question,
+            on_done=lambda res: self._chat_done_sig.emit(res),
+            on_partial=lambda txt: self._chat_partial_sig.emit(txt),
+        )
+
+    def ask_clipboard_now(self) -> None:
+        """Read current Windows clipboard text and ask 鲸鲸 to translate / debug / roast it live."""
+        self.sfx.play_event("click")
+        cb = QtWidgets.QApplication.clipboard()
+        clip_txt = (cb.text() if cb is not None else "").strip()
+        if not clip_txt:
+            self.say("你剪贴板里空空如也呀杂鱼主人！先 Ctrl+C 复制一段报错、英文或聊天记录再点我~ 📋", emotion="pout", duration_ms=4500)
+            return
+
+        self._last_user_chat_text = ""
+        self._cancel_icon_activities(restore_if_dragging=True)
+        self.state = "THINK"
+        self.state_timer = 22.0
+        self.emotion = "think"
+        self.chat_panel.set_thinking(True)
+        self.chat_panel.refresh_all()
+        self.bubble.show_message("📋 正在火速阅读你的剪贴板内容…", emotion="think", is_thought=True, duration_ms=14000)
+        anchor = self.geometry().adjusted(0, -64, 0, 0) if self.pomodoro.isVisible() else self.geometry()
+        self.bubble.follow_anchor(anchor, self._screen_geom())
+        self.brain.explain_clipboard_async(
+            clip_txt,
+            on_done=lambda res: self._chat_done_sig.emit(res),
+            on_partial=lambda txt: self._chat_partial_sig.emit(txt),
+        )
+
+    def start_pomodoro(self, minutes: int = 25) -> None:
+        """Start the floating Ocean Hourglass Pomodoro and tuck 鲸鲸 politely in the bottom-right corner."""
+        self.sfx.play_event("wheel")
+        self.pomodoro.start_focus(minutes)
+        self.pomodoro.follow_anchor(self.geometry(), self._screen_geom())
+        self.dock_bottom_right(silent=True)
+        self.say(
+            f"🍅 {minutes} 分钟深海专注番茄钟开启！本鲸先乖乖坐右下角举沙漏监工，敢偷摸鱼我待会儿就写进日报曝光你！",
+            emotion="excited",
+            duration_ms=5200,
+        )
+
+    def _on_pomodoro_finished(self, minutes: int) -> None:
+        self.sfx.play_event("pomodoro", fallback_sfx="pomodoro_done")
+        self.daily_stats.ensure_today()
+        self.daily_stats.pomodoros_done += 1
+        self.daily_stats.save()
+        self.mind.mood += 8
+        self.mind.affinity += 4
+        self.mind.save()
+        self.chat_panel.refresh_all()
+        self.state = "JUMP"
+        self.state_timer = 4.2
+        self.sprites.trigger_bounce(-4.0)
+        self.particles.emit_stars(self.width() * 0.5, self.height() * 0.36, 16)
+        self.particles.emit_hearts(self.width() * 0.5, self.height() * 0.30, 8)
+        self.say(
+            f"🎉 {minutes} 分钟专注达成！！快起来喝口水伸个懒腰活动脖子！本大肥鱼宣布赏你一个摸头机会（顺便奖励我一碗白饭吧~）✨",
+            emotion="excited",
+            duration_ms=9000,
+        )
+
+    def _on_pomodoro_cancelled(self) -> None:
+        self.sfx.play_event("click")
+        self.say("番茄钟提前收摊啦~ 休息一下也好，别忘了随时喊本鲸继续监工哦！", emotion="smug", duration_ms=3800)
+
+    def open_daily_report(self) -> None:
+        """Open the 3:4 Xiaohongshu / WeChat Moments shareable Daily Focus & Rice Report card."""
+        self.sfx.play_event("wheel")
+        self._sync_daily_tokens()
+        self.daily_stats.save()
+        self._settings_open = True
+        try:
+            dlg = DailyReportDialog(self.daily_stats, self.mind, self.config, self)
+            dlg.exec()
+        finally:
+            self._settings_open = False
+
+    def _on_daily_stats_tick(self) -> None:
+        """Every 10s, credit active window time cleanly if user isn't AFK (0 extra scan overhead)."""
+        try:
+            if get_user_idle_seconds() < 120.0:
+                snap = self.scene.current_snapshot()
+                label = snap.app_short_name() if snap.mode == "APP" else "Windows 桌面"
+                self.daily_stats.record_active_slice(label, 10.0)
+            self._stats_tick_count += 1
+            if self._stats_tick_count % 6 == 0:
+                self._sync_daily_tokens()
+                self.daily_stats.save()
+        except Exception:
+            pass
+
+    def _on_fullscreen_entered(self, app_name: str) -> None:
+        self._pomo_was_visible_before_fs = self.pomodoro.isVisible()
+        self.radial_menu.hide()
+        self.bubble.hide()
+        if self._pomo_was_visible_before_fs:
+            self.pomodoro.hide()
+        self.hide()
+
+    def _on_fullscreen_exited(self, app_name: str, duration_sec: float) -> None:
+        self.show()
+        self.raise_()
+        if self._pomo_was_visible_before_fs and self.pomodoro._left_sec > 0:
+            self.pomodoro.show()
+            self.pomodoro.follow_anchor(self.geometry(), self._screen_geom())
+        if duration_sec >= 15.0 and self.config.chattiness > 0:
+            mins = max(1, int(round(duration_sec / 60.0)))
+            short = (app_name or "全屏应用")[:16]
+            self.sfx.play_event("greet", fallback_sfx="pat")
+            self.say(
+                f"哟~ 全屏沉浸在「{short}」里足足 {mins} 分钟终于出来啦？本鲸刚刚乖乖隐身绝没挡你视野，快夸我贴心！😈",
+                emotion="smug",
+                duration_ms=5600,
+            )
 
     # ---------------- Scene-Aware Desktop Icon & Active-App UI Playground ----------------
     def _visible_desktop_icons(self, snap: Optional[SceneSnapshot] = None) -> list[DesktopIcon]:
@@ -1690,6 +1952,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
         self._cancel_icon_activities(restore_if_dragging=True)
         self.state = "PAT"
         self.state_timer = 3.2
+        self.sfx.play_event("pat")
         self.sprites.trigger_squash(1.13, 0.87)
         self.particles.emit_hearts(self.width() * 0.5, self.height() * 0.28, 7)
         self.particles.emit_stars(self.width() * 0.5, self.height() * 0.3, 5)
@@ -1717,6 +1980,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
         self._cancel_icon_activities(restore_if_dragging=True)
         self.state = "POUT"
         self.state_timer = 3.8
+        self.sfx.play_event("pout", fallback_sfx="splash")
         self.sprites.trigger_squash(0.87, 1.15)
         self.particles.emit_splash(self.width() * 0.72, self.height() * 0.74, 11)
         self.say(
@@ -1850,6 +2114,11 @@ class JingJingPetWindow(QtWidgets.QWidget):
         menu.addAction("🍚 喂大肥鱼吃白饭", self.feed_white_rice)
         menu.addAction("🎭 触发大肥鱼名梗（服务器繁忙/绝对电影/讨饭）", self.trigger_meme_skit)
         menu.addAction("😈 立刻挑事斗嘴 / 偷看脑洞", lambda: self._trigger_autonomous_thought(force=True))
+        menu.addSeparator()
+        menu.addAction("👀 偷看屏幕多模态吐槽", self.peek_screen_now)
+        menu.addAction("📋 剪贴板快问（翻译/排错/点评）", self.ask_clipboard_now)
+        menu.addAction("🍅 开启 25 分钟海洋番茄钟", lambda: self.start_pomodoro(25))
+        menu.addAction("📊 查看今日摸鱼 & 吃米日报", self.open_daily_report)
         menu.addSeparator()
 
         pos_sub = menu.addMenu("📍 停靠位置与话痨调节")
@@ -2026,8 +2295,11 @@ class JingJingPetWindow(QtWidgets.QWidget):
         self.sprites.update(dt, self.state, self.is_speaking, self._drag_vx)
         self.particles.update(dt)
 
+        if self.pomodoro.isVisible():
+            self.pomodoro.follow_anchor(self.geometry(), avail)
         if self.bubble.isVisible():
-            self.bubble.follow_anchor(self.geometry(), avail)
+            anchor = self.geometry().adjusted(0, -64, 0, 0) if self.pomodoro.isVisible() else self.geometry()
+            self.bubble.follow_anchor(anchor, avail)
 
         # Adaptive low-CPU frame pacing: 60 FPS during motion/particles, ~22 FPS when calmly resting!
         needs_high_fps = (
@@ -2194,6 +2466,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
                 self._hop_index += 1
                 self._hop_subphase = "pause"
                 self._hop_t = 0.0
+                self.sfx.play_event("hop")
                 self.sprites.trigger_squash(1.26, 0.74)
                 self.particles.emit_ripple(self.width() * 0.5, self.height() * 0.90)
                 self.particles.emit_stars(self.width() * 0.5, self.height() * 0.85, 6)
@@ -2376,11 +2649,17 @@ class JingJingPetWindow(QtWidgets.QWidget):
 
     def quit_app(self) -> None:
         self.voice.stop_speaking()
+        self.sfx.stop_all()
+        self.fs_guard.stop()
+        self._stats_timer.stop()
+        self._sync_daily_tokens()
+        self.daily_stats.save()
         self.app_watcher.stop()
         self.scanner.restore_all_icons()
         self.hotkey_filter.unregister_all()
         self.mind.save()
         self.config.save()
+        self.pomodoro.close()
         self.bubble.close()
         self.radial_menu.close()
         self.chat_panel.close()

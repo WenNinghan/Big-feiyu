@@ -295,7 +295,16 @@ class SettingsDialog(QtWidgets.QDialog):
         self.chk_follow = QtWidgets.QCheckBox("开启追逐鼠标玩耍模式")
         self.chk_follow.setChecked(self.config.mouse_follow_enabled)
 
-        self.chk_voice = QtWidgets.QCheckBox("开启语音朗读回复（Edge-TTS 中文可爱声线）")
+        self.chk_fs_hide = QtWidgets.QCheckBox("全屏游戏 / 观影 / PPT 演示时自动隐身防打扰（退出后自动回来）")
+        self.chk_fs_hide.setChecked(getattr(self.config, "fullscreen_autohide", True))
+
+        self.chk_sfx = QtWidgets.QCheckBox("开启轻量化二次元交互音效（摸头叮铃 / 喂白饭 / 跳房子 Duang~，绝无机械音）")
+        self.chk_sfx.setChecked(getattr(self.config, "sfx_enabled", True))
+
+        self.chk_vpack = QtWidgets.QCheckBox("自动播放真人录制语音包（将 .wav/.mp3 放入 assets/voice_clips/ 自动生效）")
+        self.chk_vpack.setChecked(getattr(self.config, "voice_pack_enabled", True))
+
+        self.chk_voice = QtWidgets.QCheckBox("开启在线 Edge-TTS 语音朗读（默认关闭，推荐改用音效或录制原声包）")
         self.chk_voice.setChecked(self.config.voice_enabled)
 
         self.cb_voice = QtWidgets.QComboBox()
@@ -321,9 +330,18 @@ class SettingsDialog(QtWidgets.QDialog):
         f2.addRow("", self.chk_app_react)
         f2.addRow("", self.chk_autostart)
         f2.addRow("", self.chk_follow)
+        f2.addRow("", self.chk_fs_hide)
+        f2.addRow("", self.chk_sfx)
+        f2.addRow("", self.chk_vpack)
         f2.addRow("", self.chk_voice)
-        f2.addRow("语音声线：", self.cb_voice)
-        tabs.addTab(t_ui, "✨ 互动与语音")
+        f2.addRow("在线声线：", self.cb_voice)
+
+        sc_ui = QtWidgets.QScrollArea()
+        sc_ui.setWidgetResizable(True)
+        sc_ui.setFrameShape(QtWidgets.QFrame.NoFrame)
+        sc_ui.setStyleSheet("QScrollArea { background: transparent; }")
+        sc_ui.setWidget(t_ui)
+        tabs.addTab(sc_ui, "✨ 互动与音效")
 
         # ---- Tab 3: Persona & Memory ----
         t_per = QtWidgets.QWidget()
@@ -403,6 +421,9 @@ class SettingsDialog(QtWidgets.QDialog):
         self.config.auto_start_windows = self.chk_autostart.isChecked()
         self._apply_autostart_reg(self.config.auto_start_windows)
         self.config.mouse_follow_enabled = self.chk_follow.isChecked()
+        self.config.fullscreen_autohide = self.chk_fs_hide.isChecked()
+        self.config.sfx_enabled = self.chk_sfx.isChecked()
+        self.config.voice_pack_enabled = self.chk_vpack.isChecked()
         self.config.voice_enabled = self.chk_voice.isChecked()
         self.config.voice_name = str(self.cb_voice.currentData())
         self.config.user_nickname = self.ed_nick.text().strip() or "主人"

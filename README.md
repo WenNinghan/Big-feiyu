@@ -7,10 +7,10 @@
 **会偷拖 Windows 原生桌面图标 · 0 占用识别当前应用抓摸鱼 · 狂炫白米饭计 Token · 贱萌斗嘴还能干活的独立桌面小祖宗**
 
 [![Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6?logo=windows&logoColor=white)](https://github.com/WenNinghan/Big-feiyu/releases/latest)
-[![Release v1.0.0](https://img.shields.io/github/v/release/WenNinghan/Big-feiyu?color=FF6B9D&label=Download%20APP)](https://github.com/WenNinghan/Big-feiyu/releases/latest)
+[![Release v1.1.0](https://img.shields.io/github/v/release/WenNinghan/Big-feiyu?color=FF6B9D&label=Download%20APP)](https://github.com/WenNinghan/Big-feiyu/releases/latest)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![PySide6](https://img.shields.io/badge/GUI-PySide6%2060FPS-41CD52?logo=qt&logoColor=white)](https://doc.qt.io/qtforpython-6/)
-[![DeepSeek / Ollama](https://img.shields.io/badge/LLM-DeepSeek%20%7C%20OpenAI%20%7C%20Ollama-4D6BFE)](https://api.deepseek.com)
+[![LLM](https://img.shields.io/badge/LLM-DeepSeek%20%7C%20Anthropic%20%7C%20OpenAI%20%7C%20Ollama-4D6BFE)](https://api.deepseek.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F5C542.svg)](LICENSE)
 
 <h3>⬇️ <a href="https://github.com/WenNinghan/Big-feiyu/releases/latest">点击下载 Windows 独立桌面 APP（免装 Python · 双击即玩！）</a></h3>
@@ -24,6 +24,14 @@
 <div align="center">
   <img src="docs/demo_scenes.png" alt="鲸鲸桌宠实机四格演示" width="100%" />
 </div>
+
+<details>
+<summary>📊 查看 3:4 今日摸鱼 & 吃米日报分享卡片预览</summary>
+<br />
+<div align="center">
+  <img src="docs/daily_report_demo.png" alt="鲸鲸今日摸鱼与吃米日报卡片" width="460" />
+</div>
+</details>
 
 <details>
 <summary>🎨 查看 3:4 深海星环海报封面</summary>
@@ -42,7 +50,10 @@
 | **🏃 真·原生桌面图标互动** | 直接通过 Win32 `SysListView32`（`LVM_SETITEMPOSITION32`）操作你桌面上**真实可见的原生图标**：**偷拖 Steam/微信图标遛弯**、**踩着图标 Duang~ 跳房子**、**把回收站当攀岩墙登顶**、**倚靠图标坐下**，玩完自动放回原位！ |
 | **⚡ 0% 轮询识别当前应用** | 采用 Win32 内核事件钩子 `SetWinEventHook` + 进程内 COM `UIAutomationCore.dll`（<40ms 局部扫描）：打开浏览器 / B站 / VS Code 时**自动切应用模式**，实时识别真实标签页并跳上去抓你摸鱼，绝不隔空穿帮戳底层桌面！ |
 | **🍚 大肥鱼社区热梗全还原** | 内置 **23 套 512×512 精修透明立绘** + 60FPS 弹簧挤压形变 + 海洋粒子特效。支持**喂吃大白饭（同步统计消耗的 Token）**、**连炫三碗晕碳抱尾巴睡着**、**举空碗讨充值**、**服务器繁忙冒烟**、**✋😐🤚 Absolute Cinema** 等经典名梗！ |
-| **😈 贱萌反差人格 & 真能干活** | 融合 Doro × 塔菲式嘴硬心软小魔丸灵魂，支持 **DeepSeek / OpenAI / 硅基流动 / 通义千问 / Gemini / 本地 Ollama**。按全局热键 `Alt + J` 随时斗嘴或下指令：**定时喝水提醒、搜 B站/百度/GitHub、打开软件/文件夹、音量/切歌控制、截屏**、一键命令她去左下/右下角乖巧坐着！ |
+| **😈 贱萌反差人格 & 流式秒回** | 融合 Doro × 塔菲式嘴硬心软灵魂，支持 **OpenAI 与 Anthropic Messages (`/v1/messages`) 双协议** + **一键拉取中转站模型** + **SSE 流式打字机实时出字**（首字 0.4s 起）。支持 DeepSeek / Claude / OpenAI / Gemini / 本地 Ollama！ |
+| **👀 按需看屏 & 剪贴板快问** | **隐私安全**：仅在主动点击「👀 偷看屏幕」或提问时截当前窗口发给多模态模型精准锐评/排错（平时 0 截屏）；「📋 问剪贴板」一键翻译、解释报错或毒舌点评复制内容。 |
+| **📊 3:4 摸鱼&吃米日报 + 🍅 番茄钟** | 0 占用记录每日搬砖 vs 摸鱼时长、炫白饭数与 Token，一键生成 **1080×1440 小红书/朋友圈战报图**并支持复制到剪贴板；自带悬浮**海洋沙漏番茄钟**伴你专注。 |
+| **🔔 轻量化二次元音效 + 全屏隐身** | 内置温柔 Q 弹的纯音效层（摸头叮铃 / 喂白饭 / 跳房子 Duang~，绝无恐怖机械音），支持放入真人录制语音包自动触发；全屏打游戏/看电影时基于 Win32 原生接口**自动隐身防打扰**，退出全屏自动回来吐槽！ |
 | **🧭 自适应深海星环菜单** | 单击鲸鲸原地乖巧静止不乱跑，根据她所处屏幕位置智能展开 **360° 深海星环（屏幕中央） / 200° 上半弧（贴近任务栏） / 紧凑卡片（停靠角落）**，零遮挡零错位。 |
 | **🖥️ 原生独立 EXE 零黑框** | 内置 C# 编写的轻量原生启动器 `鲸鲸桌宠.exe`（附多尺寸蓝鲸图标与单实例防重复打开保护），彻底告别 PowerShell 闪退黑框。 |
 
@@ -54,8 +65,8 @@
 
 前往 [**Releases 最新版本页**](https://github.com/WenNinghan/Big-feiyu/releases/latest) 下载任一版本：
 
-- **✨ 单文件绿色 APP（最省事）**：下载 `Big-feiyu-v1.0.0-Windows-SingleApp.exe` → **直接双击运行**，无需解压、无需环境！
-- **⚡ 秒开便携压缩包（推荐常驻）**：下载 `Big-feiyu-v1.0.0-Windows-Portable.zip` → 解压后双击 `鲸鲸桌宠.exe`，每次启动 <1 秒！
+- **✨ 单文件绿色 APP（最省事）**：下载 `Big-feiyu-v1.1.0-Windows-SingleApp.exe` → **直接双击运行**，无需解压、无需环境！
+- **⚡ 秒开便携压缩包（推荐常驻）**：下载 `Big-feiyu-v1.1.0-Windows-Portable.zip` → 解压后双击 `鲸鲸桌宠.exe`，每次启动 <1 秒！
 
 > 🛡️ **Windows 首次运行提示说明**：由于个人开源软件未购买商业代码签名证书，Windows SmartScreen 首次可能会弹出「Windows 已保护你的电脑」提示，点击 **「更多信息」→「仍要运行」** 即可（全部源码 100% 公开可查，并附带 `SHA256SUMS.txt` 校验码）。
 

@@ -349,6 +349,22 @@ def parse_local_command(text: str) -> Optional[dict[str, Any]]:
     t = text.strip()
     low = t.lower()
 
+    # Pomodoro focus sessions: "开个25分钟番茄钟" / "番茄钟30分钟" / "专注40分钟"
+    m_pomo = re.search(r"(?:(?:番茄钟?|专注)\s*(\d+)\s*(?:分钟|分)|(\d+)\s*(?:分钟|分)的?\s*(?:番茄钟?|专注))", t)
+    if m_pomo:
+        mins = max(1, min(180, int(m_pomo.group(1) or m_pomo.group(2))))
+        return {"name": "pet_action", "args": {"action": f"pomodoro:{mins}"}}
+    if any(k in t for k in ("番茄钟", "开个番茄", "开始专注", "专注模式计时")):
+        return {"name": "pet_action", "args": {"action": "start_pomodoro"}}
+
+    # On-demand screen vision peek / daily report / clipboard assistant
+    if any(k in t for k in ("看看我屏幕", "偷看屏幕", "看看屏幕", "看看这个报错", "帮我看看这是啥", "看一眼屏幕")):
+        return {"name": "pet_action", "args": {"action": "peek_screen"}}
+    if any(k in t for k in ("今日日报", "摸鱼日报", "吃米日报", "今日战报", "今日总结")):
+        return {"name": "pet_action", "args": {"action": "daily_report"}}
+    if any(k in t for k in ("看看剪贴板", "翻译剪贴板", "解释剪贴板", "问剪贴板", "帮我看剪贴板")):
+        return {"name": "pet_action", "args": {"action": "ask_clipboard"}}
+
     # Reminders: "10分钟后提醒我喝水" / "30秒后叫我"
     m_rem = re.search(r"(\d+(?:\.\d+)?)\s*(分钟|分|小时|秒)[后以]?(?:提醒我?|叫我|喊我)?(.*)", t)
     if m_rem:

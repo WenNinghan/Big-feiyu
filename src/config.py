@@ -135,10 +135,13 @@ class PetConfig:
     window_perch_enabled: bool = True
     react_on_app_switch: bool = True
     auto_start_windows: bool = False
+    fullscreen_autohide: bool = True
 
-    # Hotkey & Voice (disabled robotic TTS by default until custom real 鲸鲸 voice clips/clone are added!)
+    # Hotkey, SFX & Voice (gentle procedural anime SFX + real voice-pack; robotic TTS disabled by default!)
     hotkey_modifiers: list[str] = field(default_factory=lambda: ["Alt"])
     hotkey_key: str = "J"
+    sfx_enabled: bool = True
+    voice_pack_enabled: bool = True
     voice_enabled: bool = False
     voice_name: str = "zh-CN-XiaoyiNeural"
     voice_rate: str = "+8%"

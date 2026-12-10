@@ -95,6 +95,25 @@ class SpeechBubbleWindow(QtWidgets.QWidget):
         auto_ms = max(duration_ms, min(14500, 3200 + len(text) * 115))
         self._hide_timer.start(auto_ms)
 
+    def update_streaming_text(self, text: str, emotion: str = "talk") -> None:
+        """Live SSE typewriter update: grows text smoothly in real time without restarting animations."""
+        text = text.strip()
+        if not text:
+            return
+        self._fading_out = False
+        self._fade_anim.stop()
+        self.setWindowOpacity(1.0)
+        self._type_timer.stop()
+        self._is_thought = False
+        self._emotion = emotion
+        self._full_text = text + " ▌"
+        self._shown_chars = len(self._full_text)
+        self._recompute_size()
+        if not self.isVisible():
+            self.show()
+        self.update()
+        self._hide_timer.start(16000)
+
     def follow_anchor(self, pet_rect: QtCore.QRect, screen_geom: QtCore.QRect) -> None:
         """Keep the bubble neatly above JingJing without clipping off screen edges."""
         bw, bh = self.width(), self.height()

@@ -121,6 +121,13 @@ class RadialActionWheel(QtWidgets.QWidget):
         ("🤫 闭嘴安静", "toggle_quiet", "QUIET", 88, "一键切换绝对安静/恢复主动说话"),
     ]
 
+    TOOL_DEFS = [
+        ("👀 偷看屏幕", "peek_screen", 88, "按需截当前窗口让鲸鲸多模态锐评/帮看报错（平时 0 截屏）"),
+        ("📋 问剪贴板", "ask_clipboard", 88, "一键翻译、排错或毒舌点评你刚复制的内容"),
+        ("🍅 25分专注", "start_pomodoro", 88, "开启 25 分钟海洋沙漏番茄钟，鲸鲸乖乖坐角落监工"),
+        ("📊 今日日报", "daily_report", 88, "生成今日摸鱼 & 吃米 3:4 可分享战报卡片"),
+    ]
+
     UTIL_DEFS = [
         ("😈 喊大肥鱼", "tease_fat", 86),
         ("🔧 归位图标", "restore_icons", 86),
@@ -145,6 +152,7 @@ class RadialActionWheel(QtWidgets.QWidget):
 
         self._buttons: dict[str, QtWidgets.QPushButton] = {}
         self._mode_pills: dict[str, QtWidgets.QPushButton] = {}
+        self._tool_pills: list[QtWidgets.QPushButton] = []
         self._util_pills: list[QtWidgets.QPushButton] = []
 
         self._fade_anim = QtCore.QPropertyAnimation(self, b"windowOpacity", self)
@@ -174,6 +182,14 @@ class RadialActionWheel(QtWidgets.QWidget):
             b.clicked.connect(lambda _=False, a=act: self._pick(a))
             self._mode_pills[key] = b
 
+        for lbl, act, _w, tip in self.TOOL_DEFS:
+            b = QtWidgets.QPushButton(lbl, self)
+            b.setProperty("class", "MiniPill")
+            b.setToolTip(tip)
+            b.setCursor(QtCore.Qt.PointingHandCursor)
+            b.clicked.connect(lambda _=False, a=act: self._pick(a))
+            self._tool_pills.append(b)
+
         for lbl, act, _w in self.UTIL_DEFS:
             b = QtWidgets.QPushButton(lbl, self)
             b.setProperty("class", "MiniPill")
@@ -185,7 +201,7 @@ class RadialActionWheel(QtWidgets.QWidget):
     def _apply_ring_layout(self) -> None:
         """Full 360° circular Star-Ring when 鲸鲸 has space on all 4 sides."""
         self._layout_mode = "RING"
-        self.setFixedSize(486, 512)
+        self.setFixedSize(486, 544)
         self._arc_center = QtCore.QPointF(243, 234)
         self._arc_rx, self._arc_ry = 172.0, 156.0
 
@@ -197,17 +213,17 @@ class RadialActionWheel(QtWidgets.QWidget):
             by = self._arc_center.y() + math.sin(rad) * self._arc_ry - bh / 2
             self._buttons[act].setGeometry(int(round(bx)), int(round(by)), bw, bh)
 
-        self._place_bottom_bars(y1=438, y2=472, width=486)
+        self._place_bottom_bars(y1=438, y2=472, y3=506, width=486)
 
     def _apply_arch_layout(self) -> None:
         """Wide 200° Upper Star-Arch when 鲸鲸 is standing on the bottom taskbar."""
         self._layout_mode = "ARCH"
-        self.setFixedSize(564, 392)
-        self._arc_center = QtCore.QPointF(282, 294)
+        self.setFixedSize(564, 424)
+        self._arc_center = QtCore.QPointF(282, 326)
         self._arc_rx, self._arc_ry = 216.0, 146.0
 
         self.lbl_rice.setGeometry(102, 6, 360, 26)
-        self._place_bottom_bars(y1=38, y2=70, width=564)
+        self._place_bottom_bars(y1=38, y2=70, y3=102, width=564)
 
         bw, bh = 106, 33
         for act, deg in self.ARCH_ORDER_ANGLES:
@@ -219,7 +235,7 @@ class RadialActionWheel(QtWidgets.QWidget):
     def _apply_panel_layout(self) -> None:
         """Sleek compact Star-Card beside 鲸鲸 when she's tucked in an extreme corner (BL/BR/Top)."""
         self._layout_mode = "PANEL"
-        self.setFixedSize(276, 368)
+        self.setFixedSize(276, 434)
         self.lbl_rice.setGeometry(12, 12, 252, 26)
 
         # 2x4 clean grid of the 8 main action pills
@@ -242,22 +258,33 @@ class RadialActionWheel(QtWidgets.QWidget):
             row, col = divmod(idx, 2)
             self._mode_pills[key].setGeometry(14 + col * 128, 224 + row * 32, 120, 26)
 
+        # 2x2 AI superpower tool pills (Vision / Clipboard / Pomodoro / Daily Report)
+        for idx, btn in enumerate(self._tool_pills):
+            row, col = divmod(idx, 2)
+            btn.setGeometry(14 + col * 128, 294 + row * 31, 120, 25)
+
         # 2x2 utility pills
         for idx, btn in enumerate(self._util_pills):
             row, col = divmod(idx, 2)
-            btn.setGeometry(14 + col * 128, 296 + row * 31, 120, 25)
+            btn.setGeometry(14 + col * 128, 362 + row * 31, 120, 25)
 
-    def _place_bottom_bars(self, y1: int, y2: int, width: int) -> None:
+    def _place_bottom_bars(self, y1: int, y2: int, y3: int, width: int) -> None:
         row1_w = sum(x[3] for x in self.MODE_DEFS) + 8 * 3
         cx = int((width - row1_w) / 2)
         for _lbl, _act, key, w, _tip in self.MODE_DEFS:
             self._mode_pills[key].setGeometry(cx, y1, w, 26)
             cx += w + 8
 
-        row2_w = sum(x[2] for x in self.UTIL_DEFS) + 8 * 3
+        row2_w = sum(x[2] for x in self.TOOL_DEFS) + 8 * 3
         cx = int((width - row2_w) / 2)
-        for btn, (_lbl, _act, w) in zip(self._util_pills, self.UTIL_DEFS):
+        for btn, (_lbl, _act, w, _tip) in zip(self._tool_pills, self.TOOL_DEFS):
             btn.setGeometry(cx, y2, w, 26)
+            cx += w + 8
+
+        row3_w = sum(x[2] for x in self.UTIL_DEFS) + 8 * 3
+        cx = int((width - row3_w) / 2)
+        for btn, (_lbl, _act, w) in zip(self._util_pills, self.UTIL_DEFS):
+            btn.setGeometry(cx, y3, w, 26)
             cx += w + 8
 
     def _pick(self, act: str) -> None:
