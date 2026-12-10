@@ -367,7 +367,7 @@ class ChatPanelWindow(QtWidgets.QWidget):
         self.lbl_eng.setText(f"🍚 {self.mind.rice_bowls_fed}碗·{tok_s}t")
         has_key = bool(self.config.effective_api_key())
         self.lbl_model.setText(f"✦ {self.config.model}" if has_key else "离线人设模式")
-        self.btn_voice.setText("🔊" if self.config.voice_enabled else "🔇")
+        self.btn_voice.setText("🔊" if getattr(self.config, "voice_pack_enabled", True) else "🔇")
         self.refresh_content()
 
     def refresh_content(self) -> None:

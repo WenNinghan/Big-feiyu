@@ -514,6 +514,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
     def _greet_on_launch(self) -> None:
         self.state = "SMUG"
         self.state_timer = 4.2
+        self.sfx.play_event("greet", fallback_sfx="wheel", exact_stem="greet_01")
         self.sprites.trigger_bounce(-3.2)
         self.particles.emit_stars(self.width() * 0.5, self.height() * 0.45, 9)
         self.particles.emit_bubbles(self.width() * 0.5, self.height() * 0.55, 6)
@@ -626,6 +627,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
         self.state_timer = 14.0
         self.sprites.facing_right = tx >= self.pos_x
         if not silent:
+            self.sfx.play_event("happy", fallback_sfx="click", exact_stem="happy_01")
             self.say("收到~ 本鲸乖乖去左下角坐着晃脚脚，绝不挡你看屏幕！有事随时点我哦~", emotion="happy", duration_ms=4400)
 
     def dock_bottom_right(self, silent: bool = False) -> None:
@@ -644,6 +646,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
         self.state_timer = 14.0
         self.sprites.facing_right = tx >= self.pos_x
         if not silent:
+            self.sfx.play_event("happy", fallback_sfx="click", exact_stem="happy_01")
             self.say("好哒，右下角黄金挂机位占领完毕！本大明星在这儿安安静静坐着陪你~", emotion="happy", duration_ms=4400)
 
     def set_free_play(self) -> None:
@@ -656,6 +659,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
         self._sync_mind_timer()
         self.state = "JUMP"
         self.state_timer = 1.8
+        self.sfx.play_event("excited", fallback_sfx="hop", exact_stem="excited_03")
         self.sprites.trigger_bounce(-3.2)
         self.particles.emit_stars(self.width() * 0.5, self.height() * 0.45, 8)
         self.say("耶！放风解禁啦~ 本鲸自己找乐子去咯，保证优雅不鬼畜嘿嘿！😈", emotion="excited", duration_ms=4200)
@@ -712,7 +716,6 @@ class JingJingPetWindow(QtWidgets.QWidget):
         self.chat_panel.refresh_all()
 
         bowls = self.mind.rice_bowls_fed
-        self.sfx.play_event("rice")
         self.particles.emit_rice_bowl(self.width() * 0.5, self.height() * 0.46)
         self.sprites.trigger_squash(1.14, 0.87)
 
@@ -722,6 +725,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
             self.mind.save()
             self.state = "EAT_RICE"
             self.state_timer = 2.6
+            self.sfx.play_event("sleepy", fallback_sfx="rice", exact_stem="sleepy_01")
             self.say(
                 f"嗝～连炫三大碗大白饭（累计 {bowls} 碗），本大肥鱼彻底晕碳啦……"
                 "我去抱尾巴眯一会儿，你的代码自己测完告诉我 Zzz 🍚💤",
@@ -732,6 +736,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
             QtCore.QTimer.singleShot(2700, self._enter_carb_coma)
             return
 
+        self.sfx.play_event("rice")
         self.state = "EAT_RICE"
         self.state_timer = 5.2
         lines = [
@@ -756,7 +761,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
         if skit == "server_busy":
             self.state = "SERVER_BUSY"
             self.state_timer = 5.4
-            self.sfx.play_event("pout", fallback_sfx="splash")
+            self.sfx.play_event("busy", fallback_sfx="splash", exact_stem="busy_01")
             self.particles.emit_server_busy(self.width() * 0.5, self.height() * 0.36)
             self.say(
                 "⚠ 服务器繁忙，请稍后重试……（小声：其实是本鲸算力烧冒烟想去吃白饭了，测完告诉我略略略~）",
@@ -766,7 +771,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
         elif skit == "cinema":
             self.state = "CINEMA"
             self.state_timer = 5.2
-            self.sfx.play_event("cinema")
+            self.sfx.play_event("cinema", exact_stem="cinema_01")
             self.sprites.trigger_bounce(-2.2)
             self.particles.emit_stars(self.width() * 0.5, self.height() * 0.38, 12)
             self.say(
@@ -777,6 +782,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
         elif skit == "beg_rice":
             self.state = "BEG_RICE"
             self.state_timer = 5.6
+            self.sfx.play_event("beg_rice", fallback_sfx="rice", exact_stem="beg_rice_01")
             self.particles.emit_bubbles(self.width() * 0.5, self.height() * 0.42, 6)
             self.say(
                 f"呜呜呜主人～本鲸连一口白饭都没吃饱（累计才炫了 {self.mind.rice_bowls_fed} 碗），"
@@ -787,6 +793,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
         elif skit == "outsource":
             self.state = "SMUG"
             self.state_timer = 5.2
+            self.sfx.play_event("smug", fallback_sfx="wheel", exact_stem="smug_04")
             self.particles.emit_stars(self.width() * 0.5, self.height() * 0.36, 8)
             self.say(
                 "这活看着好费脑细胞呀…本鲸决定发扬职场精神，悄悄层层外包给隔壁千问和 Claude 大小姐干！"
@@ -797,6 +804,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
         else:
             self.state = "JUMP"
             self.state_timer = 3.2
+            self.sfx.play_event("greet", fallback_sfx="wheel", exact_stem="greet_04")
             self.sprites.trigger_bounce(-3.8)
             self.particles.emit_stars(self.width() * 0.5, self.height() * 0.42, 10)
             self.particles.emit_bubbles(self.width() * 0.5, self.height() * 0.55, 6)
@@ -850,15 +858,18 @@ class JingJingPetWindow(QtWidgets.QWidget):
             self.particles.emit_bubbles(self.width() * 0.5, self.height() * 0.35, 4)
 
     def toggle_voice(self) -> None:
-        self.config.voice_enabled = not self.config.voice_enabled
-        if not self.config.voice_enabled:
+        self.config.voice_pack_enabled = not getattr(self.config, "voice_pack_enabled", True)
+        if not self.config.voice_pack_enabled:
+            self.sfx.stop_all()
             self.voice.stop_speaking()
         self.config.save()
         self.chat_panel.refresh_all()
+        if self.config.voice_pack_enabled:
+            self.sfx.play_event("greet", fallback_sfx="wheel")
         self.say(
-            "切~ 嫌本鲸吵啦？先闭麦三分钟，用眼神鄙视你！" if not self.config.voice_enabled else "麦开咯！杂鱼主人准备好接受本鲸的语音嘴炮洗礼吧！😈",
+            "切~ 嫌本鲸吵啦？先闭麦静音，用眼神鄙视你！🔇" if not self.config.voice_pack_enabled else "大肥鱼语音包上线咯！0 显存占用随时陪你斗嘴！🔊😈",
             emotion="smug",
-            speak_voice=self.config.voice_enabled,
+            speak_voice=False,
             duration_ms=3800,
         )
 
@@ -1065,6 +1076,8 @@ class JingJingPetWindow(QtWidgets.QWidget):
             self.state_timer = max(2.8, min(6.5, len(reply) * 0.09))
             self.particles.emit_bubbles(self.width() * 0.5, self.height() * 0.42, 4)
 
+        if not self.fs_guard.is_hidden_for_fullscreen:
+            self.sfx.play_chat_emotion(emotion)
         self.say(reply, emotion=emotion, speak_voice=True)
 
     def _on_ptt_pressed(self) -> None:
@@ -1117,7 +1130,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
     # ---------------- v1.1.0 Superpowers: Vision Peek, Clipboard, Pomodoro, Daily Report, Fullscreen ----------------
     def peek_screen_now(self, user_question: str = "") -> None:
         """Privacy-safe on-demand screen capture + multimodal witty critique / bug help."""
-        self.sfx.play_event("peek")
+        self.sfx.play_event("peek", exact_stem="peek_01")
         self.radial_menu.hide()
         self._cancel_icon_activities(restore_if_dragging=True)
         self.daily_stats.ensure_today()
@@ -1153,12 +1166,13 @@ class JingJingPetWindow(QtWidgets.QWidget):
 
     def ask_clipboard_now(self) -> None:
         """Read current Windows clipboard text and ask 鲸鲸 to translate / debug / roast it live."""
-        self.sfx.play_event("click")
         cb = QtWidgets.QApplication.clipboard()
         clip_txt = (cb.text() if cb is not None else "").strip()
         if not clip_txt:
+            self.sfx.play_event("pout", fallback_sfx="click")
             self.say("你剪贴板里空空如也呀杂鱼主人！先 Ctrl+C 复制一段报错、英文或聊天记录再点我~ 📋", emotion="pout", duration_ms=4500)
             return
+        self.sfx.play_event("peek", fallback_sfx="click", exact_stem="peek_02")
 
         self._last_user_chat_text = ""
         self._cancel_icon_activities(restore_if_dragging=True)
@@ -1178,7 +1192,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
 
     def start_pomodoro(self, minutes: int = 25) -> None:
         """Start the floating Ocean Hourglass Pomodoro and tuck 鲸鲸 politely in the bottom-right corner."""
-        self.sfx.play_event("wheel")
+        self.sfx.play_event("pomodoro", fallback_sfx="wheel", exact_stem="pomodoro_01")
         self.pomodoro.start_focus(minutes)
         self.pomodoro.follow_anchor(self.geometry(), self._screen_geom())
         self.dock_bottom_right(silent=True)
@@ -1214,7 +1228,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
 
     def open_daily_report(self) -> None:
         """Open the 3:4 Xiaohongshu / WeChat Moments shareable Daily Focus & Rice Report card."""
-        self.sfx.play_event("wheel")
+        self.sfx.play_event("peek", fallback_sfx="wheel", exact_stem="peek_03")
         self._sync_daily_tokens()
         self.daily_stats.save()
         self._settings_open = True
