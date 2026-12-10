@@ -19,7 +19,7 @@ if IS_FROZEN:
         os.environ["QT_PLUGIN_PATH"] = str(_qt_plugins)
         os.environ["QT_QPA_PLATFORM_PLUGIN_PATH"] = str(_qt_plugins / "platforms")
 
-from src.config import ASSETS_DIR, DATA_DIR
+from src.config import APP_VERSION, ASSETS_DIR, DATA_DIR
 
 if not IS_FROZEN:
     TMP_DIR = DATA_DIR / "tmp"
@@ -51,31 +51,83 @@ def main() -> int:
     if ico_path.exists():
         app.setWindowIcon(QtGui.QIcon(str(ico_path)))
 
-    # Single-instance guard: double-clicking 鲸鲸桌宠.exe again summons & highlights existing pet
+    # Single-instance guard with --restart smooth takeover & automatic newer-version handoff!
+    import time
+
+    force_restart = any(a in ("--restart", "-r", "/restart") for a in sys.argv[1:])
     server_name = os.environ.get("JINGJING_IPC_NAME", "JingJingDesktopPetSingleInstanceV1")
     probe = QtNetwork.QLocalSocket()
     probe.connectToServer(server_name)
     if probe.waitForConnected(250):
-        probe.write(b"SUMMON")
-        probe.flush()
-        probe.waitForBytesWritten(250)
-        probe.disconnectFromServer()
-        _log("Single-instance handoff -> summoned existing 鲸鲸.")
-        return 0
+        if force_restart:
+            probe.write(b"RESTART")
+            probe.flush()
+            probe.waitForBytesWritten(300)
+            probe.disconnectFromServer()
+            _log("Sent RESTART takeover signal to previous instance; waiting for clean exit...")
+            # Wait up to 3.0s for the previous instance to finish saving & close its IPC socket
+            for _ in range(30):
+                time.sleep(0.1)
+                chk = QtNetwork.QLocalSocket()
+                chk.connectToServer(server_name)
+                if not chk.waitForConnected(80):
+                    break
+                chk.disconnectFromServer()
+        else:
+            # Send versioned SUMMON so if an older version is running, it automatically yields!
+            probe.write(f"SUMMON:{APP_VERSION}".encode("utf-8"))
+            probe.flush()
+            probe.waitForBytesWritten(250)
+            if probe.waitForReadyRead(350):
+                reply = bytes(probe.readAll()).decode("utf-8", errors="ignore").strip()
+                probe.disconnectFromServer()
+                if reply == "YIELDING":
+                    _log(f"Older instance yielded to v{APP_VERSION}; waiting for smooth takeover...")
+                    for _ in range(30):
+                        time.sleep(0.1)
+                        chk = QtNetwork.QLocalSocket()
+                        chk.connectToServer(server_name)
+                        if not chk.waitForConnected(80):
+                            break
+                        chk.disconnectFromServer()
+                else:
+                    _log("Single-instance handoff -> summoned existing 鲸鲸.")
+                    return 0
+            else:
+                probe.disconnectFromServer()
+                _log("Single-instance handoff -> summoned existing 鲸鲸.")
+                return 0
 
     QtNetwork.QLocalServer.removeServer(server_name)
     ipc_server = QtNetwork.QLocalServer()
     ipc_server.listen(server_name)
 
-    _log("Starting 鲸鲸桌宠 GUI...")
+    _log(f"Starting 鲸鲸桌宠 GUI (v{APP_VERSION})...")
     pet = JingJingPetWindow()
     pet.show()
-    _log("鲸鲸桌宠 started cleanly.")
+    _log(f"鲸鲸桌宠 v{APP_VERSION} started cleanly.")
 
     def _on_second_instance() -> None:
         sock = ipc_server.nextPendingConnection()
+        cmd = "SUMMON"
         if sock:
-            sock.waitForReadyRead(200)
+            sock.waitForReadyRead(250)
+            raw = bytes(sock.readAll()).decode("utf-8", errors="ignore").strip()
+            if raw:
+                cmd = raw
+            if cmd == "RESTART" or (cmd.startswith("SUMMON:") and cmd.split(":", 1)[1].strip() != APP_VERSION):
+                sock.write(b"YIELDING")
+                sock.flush()
+                sock.waitForBytesWritten(200)
+                sock.disconnectFromServer()
+                ipc_server.close()
+                QtNetwork.QLocalServer.removeServer(server_name)
+                _log(f"Gracefully yielding to incoming instance ({cmd})...")
+                QtCore.QTimer.singleShot(40, pet.quit_app)
+                return
+            sock.write(b"OK")
+            sock.flush()
+            sock.waitForBytesWritten(150)
             sock.disconnectFromServer()
         pet.recall_home()
         pet.open_radial_menu()

@@ -59,7 +59,15 @@ namespace JingJingPetLauncher
 
                 var psi = new ProcessStartInfo();
                 psi.FileName = pythonw;
-                psi.Arguments = "\"" + mainPy + "\"";
+                string extraArgs = "";
+                if (args != null && args.Length > 0)
+                {
+                    foreach (string a in args)
+                    {
+                        extraArgs += " \"" + a.Replace("\"", "\\\"") + "\"";
+                    }
+                }
+                psi.Arguments = "\"" + mainPy + "\"" + extraArgs;
                 psi.WorkingDirectory = baseDir;
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;

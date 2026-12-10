@@ -19,11 +19,34 @@
 
 ---
 
-## ✨ 实机效果一览
+## ✨ 实机效果一览（高清实机 GIF 动图）
 
+<div align="center">
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/demo_icon_play.gif" alt="原生真图标偷拖跳房子攀岩" width="100%" /><br />
+      <b>🏃 偷拖 Steam · 跳房子 · 攀岩登顶</b>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/demo_wheel_rice.gif" alt="深海星环喂吃白饭晕碳" width="100%" /><br />
+      <b>🍚 展开深海星环 · 狂炫白饭晕碳</b>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/demo_app_uia.gif" alt="0占用识别Chrome标签页抓摸鱼" width="100%" /><br />
+      <b>⚡ 0 占用识别浏览器标签页抓摸鱼</b>
+    </td>
+  </tr>
+</table>
+</div>
+
+<details>
+<summary>🖼️ 查看静态四格高清总览长图</summary>
+<br />
 <div align="center">
   <img src="docs/demo_scenes.png" alt="鲸鲸桌宠实机四格演示" width="100%" />
 </div>
+</details>
 
 <details>
 <summary>📊 查看 3:4 今日摸鱼 & 吃米日报分享卡片预览</summary>
@@ -89,7 +112,8 @@ pip install -r requirements.txt
 python main.py
 ```
 
-> 💡 如需自己重新打包免 Python 的独立 Windows Release，运行 `python scripts/build_release.py` 即可一键生成单文件 EXE 与便携 ZIP。
+> 💡 **平滑覆盖更新**：升级新版本时直接双击新版 EXE 会自动平滑接管旧进程；命令行也可运行 `鲸鲸桌宠.exe --restart`（或 `python main.py --restart`）强制无缝重启。
+> 如需自己重新打包免 Python 的独立 Windows Release，运行 `python scripts/build_release.py` 即可一键生成单文件 EXE 与便携 ZIP。
 
 ---
 
