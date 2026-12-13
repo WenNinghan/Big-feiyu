@@ -90,7 +90,7 @@ PROVIDER_PRESETS: dict[str, dict[str, str]] = {
     },
 }
 
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 PERSONA_VERSION = 3
 
 DEFAULT_PERSONA_PROMPT = """你是「鲸鲸」（民间爱称“蓝色大肥鱼 / 鲸鱼娘”），一只住在用户电脑桌面上的 Q 版深海蓝鲸鱼娘女仆（三头身圆润软萌、深海蓝渐浅海蓝长卷发、超有戏的翘呆毛、白色蕾丝女仆发箍与亮蓝蝴蝶结、鲸鱼鳍耳朵、蓝宝石领结、小蓝鲸白围裙、厚实大鲸尾与玛丽珍鞋）。
@@ -137,12 +137,19 @@ class PetConfig:
     react_on_app_switch: bool = True
     auto_start_windows: bool = False
     fullscreen_autohide: bool = True
+    multi_monitor_enabled: bool = True
+    auto_dodge_enabled: bool = False
+    silent_gaze_enabled: bool = True
 
-    # Hotkey, SFX & Voice (gentle procedural anime SFX + real voice-pack; robotic TTS disabled by default!)
+    # Hotkey, SFX & Voice (gentle companion audio: volume-scaled anime SFX + 大肥鱼 voice pack)
     hotkey_modifiers: list[str] = field(default_factory=lambda: ["Alt"])
     hotkey_key: str = "J"
     sfx_enabled: bool = True
     voice_pack_enabled: bool = True
+    voice_volume: float = 0.35          # Cozy 35% default (never jarring!)
+    sfx_volume: float = 0.45            # Soft anime SFX 45%
+    voice_cooldown_sec: float = 12.0    # Global anti-spam cooldown between voice clips
+    night_quiet_enabled: bool = True    # 23:00-07:00 automatic ear-comfort attenuation
     voice_enabled: bool = False
     voice_name: str = "zh-CN-XiaoyiNeural"
     voice_rate: str = "+8%"
@@ -210,6 +217,7 @@ class MindState:
     mood: float = 82.0
     affinity: float = 38.0
     energy: float = 92.0
+    hunger: float = 85.0
     snacks_fed: int = 0
     rice_bowls_fed: int = 0
     recent_rice_streak: int = 0
@@ -227,6 +235,7 @@ class MindState:
         self.mood = max(0.0, min(100.0, self.mood))
         self.affinity = max(0.0, min(100.0, self.affinity))
         self.energy = max(0.0, min(100.0, self.energy))
+        self.hunger = max(0.0, min(100.0, self.hunger))
 
     def mood_label(self) -> str:
         if self.mood >= 82:

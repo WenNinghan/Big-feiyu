@@ -7,7 +7,7 @@
 **会偷拖 Windows 原生桌面图标 · 0 占用识别当前应用抓摸鱼 · 狂炫白米饭计 Token · 贱萌斗嘴还能干活的独立桌面小祖宗**
 
 [![Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6?logo=windows&logoColor=white)](https://github.com/WenNinghan/Big-feiyu/releases/latest)
-[![Release v1.1.0](https://img.shields.io/github/v/release/WenNinghan/Big-feiyu?color=FF6B9D&label=Download%20APP)](https://github.com/WenNinghan/Big-feiyu/releases/latest)
+[![Release v1.2.0](https://img.shields.io/github/v/release/WenNinghan/Big-feiyu?color=FF6B9D&label=Download%20APP)](https://github.com/WenNinghan/Big-feiyu/releases/latest)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![PySide6](https://img.shields.io/badge/GUI-PySide6%2060FPS-41CD52?logo=qt&logoColor=white)](https://doc.qt.io/qtforpython-6/)
 [![LLM](https://img.shields.io/badge/LLM-DeepSeek%20%7C%20Anthropic%20%7C%20OpenAI%20%7C%20Ollama-4D6BFE)](https://api.deepseek.com)
@@ -70,6 +70,10 @@
 
 | 模块 | 亮点说明 |
 | :--- | :--- |
+| **🖥️ 多显示器跨屏攀爬巡逻** | 自动读取 Windows 真实多屏拓扑排布（支持左右屏、上下堆叠屏与混合 DPI）：可**自由拖去任意副屏落脚**，也能顺着屏幕边框**走过去 → 爬墙/跃下 → 跨屏巡逻**，气泡与星环永远贴合所在屏幕！ |
+| **🍱 万物皆可投喂大肥鱼** | 直接把**图片 / 代码 / 报错日志 / Markdown / TXT / Word (.docx)** 或选中文字拖到鲸鲸身上松手投喂：触发发光投喂光环 + 炫饭动画，流式总结要点、排错或毒舌锐评！ |
+| **🔉 轻柔陪伴音效 & 防刷屏护耳** | **0% GPU 占用**的独立音量引擎（默认轻柔 35% 语音 + 45% 交互音效），支持托盘一键切 `静音/轻柔/适中/响亮`、**12 秒全局语音防刷屏冷却**、**深夜（23:00–07:00）自动柔化护耳**，聊天仅播 0.6s 软萌拟声词绝不打断干活！ |
+| **👻 重度工作防挡：穿透 & 躲猫猫** | 一键开启 **Win32 鼠标穿透模式**（点击直达底层 IDE/微信）或 **自动躲猫猫避让**（鼠标靠近时半透明贴边藏起），搭配**静默眼神跟随**与**全屏游戏/观影自动隐身**，专注办公零干扰！ |
 | **🏃 真·原生桌面图标互动** | 直接通过 Win32 `SysListView32`（`LVM_SETITEMPOSITION32`）操作你桌面上**真实可见的原生图标**：**偷拖 Steam/微信图标遛弯**、**踩着图标 Duang~ 跳房子**、**把回收站当攀岩墙登顶**、**倚靠图标坐下**，玩完自动放回原位！ |
 | **⚡ 0% 轮询识别当前应用** | 采用 Win32 内核事件钩子 `SetWinEventHook` + 进程内 COM `UIAutomationCore.dll`（<40ms 局部扫描）：打开浏览器 / B站 / VS Code 时**自动切应用模式**，实时识别真实标签页并跳上去抓你摸鱼，绝不隔空穿帮戳底层桌面！ |
 | **🍚 大肥鱼社区热梗全还原** | 内置 **23 套 512×512 精修透明立绘** + 60FPS 弹簧挤压形变 + 海洋粒子特效。支持**喂吃大白饭（同步统计消耗的 Token）**、**连炫三碗晕碳抱尾巴睡着**、**举空碗讨充值**、**服务器繁忙冒烟**、**✋😐🤚 Absolute Cinema** 等经典名梗！ |
@@ -88,8 +92,8 @@
 
 前往 [**Releases 最新版本页**](https://github.com/WenNinghan/Big-feiyu/releases/latest) 下载任一版本：
 
-- **✨ 单文件绿色 APP（最省事）**：下载 `Big-feiyu-v1.1.0-Windows-SingleApp.exe` → **直接双击运行**，无需解压、无需环境！
-- **⚡ 秒开便携压缩包（推荐常驻）**：下载 `Big-feiyu-v1.1.0-Windows-Portable.zip` → 解压后双击 `鲸鲸桌宠.exe`，每次启动 <1 秒！
+- **✨ 单文件绿色 APP（最省事）**：下载 `Big-feiyu-v1.2.0-Windows-SingleApp.exe` → **直接双击运行**，无需解压、无需环境！
+- **⚡ 秒开便携压缩包（推荐常驻）**：下载 `Big-feiyu-v1.2.0-Windows-Portable.zip` → 解压后双击 `鲸鲸桌宠.exe`，每次启动 <1 秒！
 
 > 🛡️ **Windows 首次运行提示说明**：由于个人开源软件未购买商业代码签名证书，Windows SmartScreen 首次可能会弹出「Windows 已保护你的电脑」提示，点击 **「更多信息」→「仍要运行」** 即可（全部源码 100% 公开可查，并附带 `SHA256SUMS.txt` 校验码）。
 
@@ -138,8 +142,9 @@ python main.py
 | **左键双击 / `Alt + J`** | 呼出 / 隐藏 **聊天指令 & 偷看内心想法** 面板 |
 | **鼠标摸头顶/呆毛** | 触发摸头杀：脸红冒爱心 💕 + 好感度 UP |
 | **戳大鲸尾** | 触发河豚炸毛：溅水花回怼 💢 |
-| **按住拖拽拎起** | 物理摆动晃脚 + 松手自由落体 Q 弹着陆 |
-| **聊天发口语指令** | 例如：`5分钟后提醒我喝水`、`在B站搜大肥鱼`、`截个图`、`自己去右下角坐着`、`闭嘴安静` |
+| **拖文件/图片/文字到鲸鲸身上** | 触发「🍚 投喂大肥鱼」光环：炫完立刻流式帮你**总结文档 / 排错代码 / 点评图片** |
+| **按住拖拽拎起（支持跨副屏！）** | 物理摆动晃脚，可直接拖放到**任意多显示器副屏**任务栏上方 Q 弹着陆 |
+| **聊天发口语指令** | 例如：`去2号屏`、`去上面屏幕`、`小声点`、`穿透模式`、`5分钟后提醒我喝水`、`在B站搜大肥鱼`、`截个图`、`闭嘴安静` |
 
 ---
 

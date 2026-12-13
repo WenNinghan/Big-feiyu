@@ -454,6 +454,7 @@ class JingJingBrain:
             f"- 心情值：{int(self.mind.mood)}/100（{self.mind.mood_label()}）\n"
             f"- 好感度：{int(self.mind.affinity)}/100（{self.mind.affinity_title()}）\n"
             f"- 精力值：{int(self.mind.energy)}/100\n"
+            f"- 饱腹值：{int(getattr(self.mind, 'hunger', 85))}/100\n"
             f"- 已炫白米饭：{self.mind.rice_bowls_fed} 碗（累计吞掉 {self.mind.total_tokens_eaten} Tokens 算力口粮）\n"
             f"- 已搞怪折腾过的桌面图标次数：{self.mind.icons_pranked}\n"
             f"- 记住的关于主人的事：{facts_str}\n"
@@ -468,8 +469,8 @@ class JingJingBrain:
             '- set_reminder: {"minutes": 5, "message": "提醒内容"}\n'
             '- take_screenshot: {}\n'
             '- find_files: {"keyword": "关键词", "scope": "desktop|ai项目"}\n'
-            '- pet_action: {"action": "dock_bl|dock_br|free_play|quiet_mode|talk_more|climb_icon|hop_icons|drag_icon|lean_icon|feed_rice|meme_skit|restore_icons|sleep|recall_home|peek_screen|ask_clipboard|start_pomodoro|daily_report"}\n'
-            '  (说明：dock_bl=去左下角坐着, dock_br=去右下角坐着, free_play=自由去玩, quiet_mode=闭嘴安静, peek_screen=偷看屏幕锐评, ask_clipboard=解释剪贴板, start_pomodoro=开启25分钟番茄钟, daily_report=打开今日摸鱼吃米日报)\n'
+            '- pet_action: {"action": "dock_bl|dock_br|free_play|quiet_mode|talk_more|climb_icon|hop_icons|drag_icon|lean_icon|feed_rice|meme_skit|restore_icons|sleep|recall_home|peek_screen|ask_clipboard|start_pomodoro|daily_report|cross_screen|toggle_click_through|toggle_auto_dodge|volume_soft"}\n'
+            '  (说明：dock_bl=去左下角坐着, dock_br=去右下角坐着, free_play=自由去玩, quiet_mode=闭嘴安静, peek_screen=偷看屏幕锐评, ask_clipboard=解释剪贴板, start_pomodoro=开启25分钟番茄钟, daily_report=打开今日摸鱼吃米日报, cross_screen=跨多显示器爬去副屏, toggle_click_through=切换鼠标穿透模式, toggle_auto_dodge=切换鼠标靠近自动躲猫猫, volume_soft=调到轻柔音量)\n'
             '- run_shell_confirm: {"command": "需要用户弹窗确认才运行的PowerShell命令"}\n\n'
             "【回复格式要求】\n"
             "必须只输出纯 JSON 对象（不要 markdown 围栏和额外解释）：\n"
@@ -729,6 +730,45 @@ class JingJingBrain:
             on_done=on_done,
             on_partial=on_partial,
             display_user_text=f"📋 [剪贴板快问] {preview}",
+        )
+
+    def eat_dropped_snack_async(
+        self,
+        snack: Any,
+        on_done: Callable[[dict[str, Any]], None],
+        on_partial: Optional[Callable[[str], None]] = None,
+    ) -> None:
+        """Process anything dragged & dropped onto 鲸鲸 (image / code / log / docx / txt / raw text)."""
+        if getattr(snack, "kind", "") == "image" and getattr(snack, "image_b64", ""):
+            q = (
+                f"主人刚刚把图片「{snack.title}」直接拖到你嘴边投喂大肥鱼啦！"
+                "先用鲸鲸可爱贱萌口吻炫一口并轻吐槽一句，再精准点评/解读图片内容或帮忙解决图里的问题（3~4句，60~160字）。"
+            )
+            self.peek_screen_async(
+                img_b64=snack.image_b64,
+                app_title=f"投喂图片·{snack.title}",
+                user_question=q,
+                on_done=on_done,
+                on_partial=on_partial,
+            )
+            return
+
+        body = (getattr(snack, "text_content", "") or "").strip()[:3600]
+        prompt = (
+            f"主人刚刚把「{snack.title}」直接拖到你身上投喂大肥鱼啦！内容如下：\n"
+            f"```\n{body}\n```\n"
+            "请一边开心地嚼嚼嚼，一边自动判断内容类型并给出超高价值回复：\n"
+            "- 如果是代码或报错日志：先俏皮吐槽一句，再直接点破核心逻辑 / Bug 根因与修复办法；\n"
+            "- 如果是文档/论文/笔记：提炼 2~3 条最干货的核心结论；\n"
+            "- 如果是外语或日常文案：自然翻译或给出一针见血的趣味神评！\n"
+            "控制在 200 字以内，保持鲸鲸可爱贱萌人设！"
+        )
+        self.chat_async(
+            prompt,
+            "万物投喂大肥鱼模式",
+            on_done=on_done,
+            on_partial=on_partial,
+            display_user_text=f"🍚 [投喂] {snack.title}",
         )
 
     def _normalize_chat_result(self, parsed: dict[str, Any], from_llm: bool) -> dict[str, Any]:

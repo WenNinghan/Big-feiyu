@@ -406,6 +406,34 @@ def parse_local_command(text: str) -> Optional[dict[str, Any]]:
             return {"name": "open_folder", "args": {"target": target}}
         return {"name": "open_app", "args": {"app": target}}
 
+    # Multi-monitor cross-screen movement (checked BEFORE dock_bl/dock_br!)
+    if any(k in t for k in ("去主屏", "回主屏", "去1号屏", "回1号屏", "去一号屏")):
+        return {"name": "pet_action", "args": {"action": "cross_screen:0"}}
+    if any(k in t for k in ("去2号屏", "去二号屏", "爬去2号屏")):
+        return {"name": "pet_action", "args": {"action": "cross_screen:1"}}
+    if any(k in t for k in ("去3号屏", "去三号屏", "爬去3号屏")):
+        return {"name": "pet_action", "args": {"action": "cross_screen:2"}}
+    if any(k in t for k in ("去上屏", "去上面屏", "去上面的屏", "爬去上屏", "爬到上面屏幕", "去上方屏")):
+        return {"name": "pet_action", "args": {"action": "cross_screen:dir:up"}}
+    if any(k in t for k in ("去下屏", "去下面屏", "去下面的屏", "去下方屏")):
+        return {"name": "pet_action", "args": {"action": "cross_screen:dir:down"}}
+    if any(k in t for k in ("去右屏", "去右边屏", "去右边的屏", "去右侧屏")):
+        return {"name": "pet_action", "args": {"action": "cross_screen:dir:right"}}
+    if any(k in t for k in ("去左屏", "去左边屏", "去左边的屏", "去左侧屏")):
+        return {"name": "pet_action", "args": {"action": "cross_screen:dir:left"}}
+    if any(k in t for k in ("去副屏", "爬去副屏", "换个屏", "去另一个屏", "跨屏", "跨显示器", "去旁边屏")):
+        return {"name": "pet_action", "args": {"action": "cross_screen"}}
+
+    # Heavy-work comfort modes & gentle audio quick intents
+    if any(k in t for k in ("穿透模式", "鼠标穿透", "防误触", "别挡我")):
+        return {"name": "pet_action", "args": {"action": "toggle_click_through"}}
+    if any(k in t for k in ("躲猫猫", "贴边避让", "自动避让")):
+        return {"name": "pet_action", "args": {"action": "toggle_auto_dodge"}}
+    if any(k in t for k in ("太吵了", "小声点", "轻声模式", "声音太大", "轻柔音量")):
+        return {"name": "pet_action", "args": {"action": "volume_soft"}}
+    if any(k in t for k in ("语音静音", "闭麦模式")):
+        return {"name": "pet_action", "args": {"action": "volume_mute"}}
+
     # Pet positioning, autonomy & quiet mode commands (covers colloquial phrasing like 跑去左边玩去 / 滚去右下方趴着玩)
     if any(k in t for k in ("左下", "左下方", "左下角", "左边角落", "去左边", "跑去左边", "左边玩", "左边坐", "左面")):
         return {"name": "pet_action", "args": {"action": "dock_bl"}}

@@ -14,7 +14,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 MAIN_PY = PROJECT_ROOT / "main.py"
 ICON_ICO = PROJECT_ROOT / "assets" / "jingjing.ico"
@@ -36,8 +36,8 @@ EXCLUDES = [
 VERSION_INFO_TEMPLATE = """# UTF-8
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(1, 1, 0, 0),
-    prodvers=(1, 1, 0, 0),
+    filevers=(1, 2, 0, 0),
+    prodvers=(1, 2, 0, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -52,12 +52,12 @@ VSVersionInfo(
         [
           StringStruct('CompanyName', 'Big-feiyu Open Source'),
           StringStruct('FileDescription', '鲸鲸 · DeepSeek 蓝色大肥鱼 AI 桌面宠物'),
-          StringStruct('FileVersion', '1.1.0.0'),
+          StringStruct('FileVersion', '1.2.0.0'),
           StringStruct('InternalName', 'JingJingPet'),
           StringStruct('LegalCopyright', 'MIT License'),
           StringStruct('OriginalFilename', '鲸鲸桌宠.exe'),
           StringStruct('ProductName', 'Big-feiyu 鲸鲸桌宠'),
-          StringStruct('ProductVersion', '1.1.0')
+          StringStruct('ProductVersion', '1.2.0')
         ]
       )
     ]),

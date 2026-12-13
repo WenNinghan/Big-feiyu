@@ -298,13 +298,48 @@ class SettingsDialog(QtWidgets.QDialog):
         self.chk_fs_hide = QtWidgets.QCheckBox("全屏游戏 / 观影 / PPT 演示时自动隐身防打扰（退出后自动回来）")
         self.chk_fs_hide.setChecked(getattr(self.config, "fullscreen_autohide", True))
 
-        self.chk_sfx = QtWidgets.QCheckBox("开启轻量化二次元交互音效（摸头叮铃 / 喂白饭 / 跳房子 Duang~，绝无机械音）")
+        self.chk_multi_mon = QtWidgets.QCheckBox("多显示器跨屏巡逻与攀爬（支持拖去任意副屏、沿边框跨屏爬走）")
+        self.chk_multi_mon.setChecked(getattr(self.config, "multi_monitor_enabled", True))
+
+        self.chk_auto_dodge = QtWidgets.QCheckBox("工作防遮挡·自动躲猫猫（鼠标靠近休息中的鲸鲸时半透明贴边避让）")
+        self.chk_auto_dodge.setChecked(getattr(self.config, "auto_dodge_enabled", False))
+
+        self.chk_silent_gaze = QtWidgets.QCheckBox("静默眼神朝向跟随（安静坐着时偷偷转头看你的鼠标，零打扰）")
+        self.chk_silent_gaze.setChecked(getattr(self.config, "silent_gaze_enabled", True))
+
+        self.chk_sfx = QtWidgets.QCheckBox("开启轻量化二次元交互音效（摸头叮铃 / 喂白饭 / 跳房子 Duang~）")
         self.chk_sfx.setChecked(getattr(self.config, "sfx_enabled", True))
 
-        self.chk_vpack = QtWidgets.QCheckBox("自动播放真人录制语音包（将 .wav/.mp3 放入 assets/voice_clips/ 自动生效）")
+        self.chk_vpack = QtWidgets.QCheckBox("开启大肥鱼原声语音包（0 显存占用，带防刷屏冷却与独立音量控制）")
         self.chk_vpack.setChecked(getattr(self.config, "voice_pack_enabled", True))
 
-        self.chk_voice = QtWidgets.QCheckBox("开启在线 Edge-TTS 语音朗读（默认关闭，推荐改用音效或录制原声包）")
+        self.sl_voice_vol = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.sl_voice_vol.setRange(0, 100)
+        self.sl_voice_vol.setValue(int(round(float(getattr(self.config, "voice_volume", 0.35)) * 100)))
+        self.lbl_voice_vol = QtWidgets.QLabel(f"{self.sl_voice_vol.value()}%")
+        self.sl_voice_vol.valueChanged.connect(lambda v: self.lbl_voice_vol.setText(f"{v}%"))
+        vvol_box = QtWidgets.QHBoxLayout()
+        vvol_box.addWidget(self.sl_voice_vol, 1)
+        vvol_box.addWidget(self.lbl_voice_vol)
+
+        self.sl_sfx_vol = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.sl_sfx_vol.setRange(0, 100)
+        self.sl_sfx_vol.setValue(int(round(float(getattr(self.config, "sfx_volume", 0.45)) * 100)))
+        self.lbl_sfx_vol = QtWidgets.QLabel(f"{self.sl_sfx_vol.value()}%")
+        self.sl_sfx_vol.valueChanged.connect(lambda v: self.lbl_sfx_vol.setText(f"{v}%"))
+        svol_box = QtWidgets.QHBoxLayout()
+        svol_box.addWidget(self.sl_sfx_vol, 1)
+        svol_box.addWidget(self.lbl_sfx_vol)
+
+        self.sp_voice_cd = QtWidgets.QSpinBox()
+        self.sp_voice_cd.setRange(0, 60)
+        self.sp_voice_cd.setSuffix(" 秒")
+        self.sp_voice_cd.setValue(int(round(float(getattr(self.config, "voice_cooldown_sec", 12.0)))))
+
+        self.chk_night_quiet = QtWidgets.QCheckBox("深夜护耳轻声（23:00–07:00 自动再柔化音量，熬夜绝不炸耳）")
+        self.chk_night_quiet.setChecked(getattr(self.config, "night_quiet_enabled", True))
+
+        self.chk_voice = QtWidgets.QCheckBox("开启在线 Edge-TTS 语音朗读（默认关闭，推荐改用大肥鱼原声包）")
         self.chk_voice.setChecked(self.config.voice_enabled)
 
         self.cb_voice = QtWidgets.QComboBox()
@@ -331,8 +366,15 @@ class SettingsDialog(QtWidgets.QDialog):
         f2.addRow("", self.chk_autostart)
         f2.addRow("", self.chk_follow)
         f2.addRow("", self.chk_fs_hide)
+        f2.addRow("", self.chk_multi_mon)
+        f2.addRow("", self.chk_auto_dodge)
+        f2.addRow("", self.chk_silent_gaze)
         f2.addRow("", self.chk_sfx)
         f2.addRow("", self.chk_vpack)
+        f2.addRow("语音包音量：", vvol_box)
+        f2.addRow("交互音效音量：", svol_box)
+        f2.addRow("语音防刷屏冷却：", self.sp_voice_cd)
+        f2.addRow("", self.chk_night_quiet)
         f2.addRow("", self.chk_voice)
         f2.addRow("在线声线：", self.cb_voice)
 
@@ -422,8 +464,15 @@ class SettingsDialog(QtWidgets.QDialog):
         self._apply_autostart_reg(self.config.auto_start_windows)
         self.config.mouse_follow_enabled = self.chk_follow.isChecked()
         self.config.fullscreen_autohide = self.chk_fs_hide.isChecked()
+        self.config.multi_monitor_enabled = self.chk_multi_mon.isChecked()
+        self.config.auto_dodge_enabled = self.chk_auto_dodge.isChecked()
+        self.config.silent_gaze_enabled = self.chk_silent_gaze.isChecked()
         self.config.sfx_enabled = self.chk_sfx.isChecked()
         self.config.voice_pack_enabled = self.chk_vpack.isChecked()
+        self.config.voice_volume = round(self.sl_voice_vol.value() / 100.0, 2)
+        self.config.sfx_volume = round(self.sl_sfx_vol.value() / 100.0, 2)
+        self.config.voice_cooldown_sec = float(self.sp_voice_cd.value())
+        self.config.night_quiet_enabled = self.chk_night_quiet.isChecked()
         self.config.voice_enabled = self.chk_voice.isChecked()
         self.config.voice_name = str(self.cb_voice.currentData())
         self.config.user_nickname = self.ed_nick.text().strip() or "主人"

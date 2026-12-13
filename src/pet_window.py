@@ -9,9 +9,12 @@ Full desktop-icon & app-window physical play suite:
 """
 from __future__ import annotations
 
+import ctypes
 import math
 import random
 import time
+from datetime import datetime
+from pathlib import Path
 from typing import Any, Optional
 
 from PySide6 import QtCore, QtGui, QtWidgets
@@ -25,10 +28,12 @@ from .desktop_scanner import (
     DesktopScanner,
     get_user_idle_seconds,
 )
+from .drop_feeder import DroppedSnack, parse_dropped_file, parse_dropped_text
 from .event_watcher import WinEventAppWatcher
 from .fullscreen_guard import FullscreenAutoHideGuard
 from .hotkey_win32 import GlobalHotkeyFilter
 from .llm_brain import JingJingBrain
+from .multi_monitor import MultiMonitorTopology, ScreenNode
 from .particles import ParticleSystem
 from .pomodoro_widget import OceanPomodoroPill
 from .screen_vision import capture_screen_for_vision
@@ -44,6 +49,36 @@ from .voice_engine import VoiceEngine
 
 BASE_PET_SIZE = 248
 HOTKEY_CHAT_ID = 1001
+
+_GWL_EXSTYLE = -20
+_WS_EX_TRANSPARENT = 0x00000020
+_WS_EX_LAYERED = 0x00080000
+
+_u32 = ctypes.windll.user32
+_u32.GetWindowLongW.argtypes = [ctypes.c_void_p, ctypes.c_int]
+_u32.GetWindowLongW.restype = ctypes.c_long
+_u32.SetWindowLongW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_long]
+_u32.SetWindowLongW.restype = ctypes.c_long
+
+
+def _set_win32_click_through(hwnd: int, enable: bool) -> None:
+    """Toggle WS_EX_TRANSPARENT in-place with zero window hide/flicker."""
+    try:
+        style = int(_u32.GetWindowLongW(ctypes.c_void_p(hwnd), _GWL_EXSTYLE))
+        if enable:
+            new_style = style | _WS_EX_LAYERED | _WS_EX_TRANSPARENT
+        else:
+            new_style = style & ~_WS_EX_TRANSPARENT
+        if new_style != style:
+            _u32.SetWindowLongW(ctypes.c_void_p(hwnd), _GWL_EXSTYLE, new_style)
+    except Exception:
+        pass
+
+
+MUSIC_APP_KEYWORDS = (
+    "cloudmusic", "网易云", "qqmusic", "qq音乐", "spotify",
+    "apple music", "kugou", "酷狗", "kuwo", "酷我", "soda", "汽水音乐", "foobar", "musicbee",
+)
 
 
 MENU_STYLESHEET = """
@@ -97,12 +132,14 @@ class JingJingPetWindow(QtWidgets.QWidget):
 
         screen = QtGui.QGuiApplication.primaryScreen()
         dpi = screen.devicePixelRatio() if screen else 1.0
+        self.monitors = MultiMonitorTopology()
         self.scanner = DesktopScanner(dpi_scale=dpi)
         self.scene = SceneAwareness(self.scanner)
 
         self._apply_window_flags(initial=True)
         self.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
         self.setMouseTracking(True)
+        self.setAcceptDrops(True)
         self._update_pet_size()
 
         # Companion windows
@@ -145,6 +182,22 @@ class JingJingPetWindow(QtWidgets.QWidget):
         self._recent_actions: list[str] = []
         self._prev_chattiness: int = max(1, int(self.config.chattiness))
         self._settings_open: bool = False
+
+        # v1.2.0 Comfort, Multi-Monitor, Drag-and-Drop & Quiet Living states
+        self._drop_hovering: bool = False
+        self._screen_route: list[tuple[str, float, float]] = []
+        self._screen_route_target: Optional[ScreenNode] = None
+        self._screen_route_manual: bool = False
+        self._cross_visual_mode: str = "WALK"
+        self._cross_trail_timer: float = 0.0
+        self._click_through: bool = False
+        self._dodge_active: bool = False
+        self._dodge_hover_sec: float = 0.0
+        self._dodge_visual_t: float = 0.0
+        self._dodge_dir: int = 1  # +1 tuck right, -1 tuck left
+        self._last_gaze_flip_ts: float = 0.0
+        self._music_playing_scene: bool = False
+        self._music_phase: float = 0.0
 
         # Core state machine
         self.state = "SIT" if self.config.behavior_mode in ("DOCK_BL", "DOCK_BR", "FOCUS_QUIET") else "IDLE"
@@ -281,6 +334,13 @@ class JingJingPetWindow(QtWidgets.QWidget):
 
     def _on_scene_switched(self, snap: SceneSnapshot, reason: str) -> None:
         """React organically when the user opens/switches to a new app or returns to Desktop!"""
+        # Quiet living detail: detect music players for subtle rhythmic gentle sway while sitting
+        if snap.mode == "APP" and snap.active_window is not None:
+            low_ctx = (snap.active_window.title + " " + snap.active_window.process_name).lower()
+            self._music_playing_scene = any(k in low_ctx for k in MUSIC_APP_KEYWORDS)
+        else:
+            self._music_playing_scene = False
+
         if self.radial_menu.isVisible():
             self.radial_menu.update_scene_and_stats(
                 snap.mode,
@@ -427,16 +487,22 @@ class JingJingPetWindow(QtWidgets.QWidget):
         sz = int(round(BASE_PET_SIZE * max(0.7, min(1.5, self.config.pet_scale))))
         self.setFixedSize(sz, sz)
 
+    def _current_screen_node(self) -> ScreenNode:
+        if not getattr(self.config, "multi_monitor_enabled", True) or not hasattr(self, "pos_x"):
+            self.monitors.refresh()
+            return self.monitors.primary_node()
+        return self.monitors.screen_at_point(self.pos_x + self.width() * 0.5, self.pos_y + self.height() * 0.5)
+
     def _screen_geom(self) -> QtCore.QRect:
-        scr = QtGui.QGuiApplication.screenAt(self.geometry().center())
-        if scr is None:
-            scr = QtGui.QGuiApplication.primaryScreen()
-        return scr.availableGeometry() if scr else QtCore.QRect(0, 0, 1600, 900)
+        return self._current_screen_node().avail
 
     def _floor_y(self) -> float:
-        return float(self._screen_geom().bottom() - self.height() + 8)
+        return self._current_screen_node().floor_y(self.height())
 
     def _clamp_pet_pos(self, x: float, y: float) -> tuple[float, float]:
+        if getattr(self.config, "multi_monitor_enabled", True) and self.monitors.count >= 2:
+            cx, cy, _ = self.monitors.clamp_pet_to_virtual_screens(x, y, self.width(), self.height())
+            return cx, cy
         avail = self._screen_geom()
         cx = max(float(avail.left() - 16), min(float(avail.right() - self.width() + 16), x))
         cy = max(float(avail.top() - 12), min(self._floor_y(), y))
@@ -479,13 +545,61 @@ class JingJingPetWindow(QtWidgets.QWidget):
         self._rebuild_tray_menu()
         self.tray.show()
 
+    def _add_audio_and_comfort_submenus(self, menu: QtWidgets.QMenu) -> None:
+        """Shared v1.2.0 Volume Presets, Multi-Monitor Navigation, and Work Comfort controls."""
+        vol_sub = menu.addMenu(self._volume_menu_title())
+        vol_sub.setStyleSheet(MENU_STYLESHEET)
+        cur_vp = getattr(self.config, "voice_pack_enabled", True)
+        cur_vv = float(getattr(self.config, "voice_volume", 0.35))
+        for key, label, is_cur in [
+            ("mute", "🔇 静音（仅文字气泡，0 声音）", (not cur_vp) or cur_vv <= 0.01),
+            ("soft", "🔉 轻柔陪伴 35%（推荐：办公不吵耳）", cur_vp and 0.01 < cur_vv <= 0.48),
+            ("medium", "🔊 适中 65%（清晰可爱）", cur_vp and 0.48 < cur_vv <= 0.80),
+            ("loud", "📢 响亮 95%（全开大肥鱼原声）", cur_vp and cur_vv > 0.80),
+        ]:
+            a = vol_sub.addAction(label)
+            a.setCheckable(True)
+            a.setChecked(is_cur)
+            a.triggered.connect(lambda _=False, k=key: self.set_volume_preset(k))
+
+        self.monitors.refresh()
+        if self.monitors.count >= 2:
+            cur_nd = self._current_screen_node()
+            mon_sub = menu.addMenu(f"🖥️ 多显示器跨屏去哪儿 ({self.monitors.count}屏)")
+            mon_sub.setStyleSheet(MENU_STYLESHEET)
+            mon_sub.addAction("🧭 沿着边框随机爬去另一块屏", lambda: self.start_cross_screen_patrol(manual=True))
+            mon_sub.addSeparator()
+            for nd in self.monitors.nodes:
+                tag = "（当前在此屏）" if nd.index == cur_nd.index else " → 爬过去"
+                a = mon_sub.addAction(f"🖥️ {nd.label()}{tag}")
+                a.setEnabled(nd.index != cur_nd.index)
+                a.triggered.connect(lambda _=False, idx=nd.index: self.start_cross_screen_patrol(target_idx=idx, manual=True))
+
+        act_ct = menu.addAction("👻 鼠标穿透模式（点击直达底层工作窗口）")
+        act_ct.setCheckable(True)
+        act_ct.setChecked(self._click_through)
+        act_ct.triggered.connect(self.toggle_click_through)
+
+        act_dodge = menu.addAction("🙈 鼠标靠近自动躲猫猫（贴边半透明避让）")
+        act_dodge.setCheckable(True)
+        act_dodge.setChecked(getattr(self.config, "auto_dodge_enabled", False))
+        act_dodge.triggered.connect(self.toggle_auto_dodge)
+
+    def _volume_menu_title(self) -> str:
+        if not getattr(self.config, "voice_pack_enabled", True) or float(getattr(self.config, "voice_volume", 0.35)) <= 0.01:
+            return "🔇 音量档位（当前：静音）"
+        pct = int(round(float(getattr(self.config, "voice_volume", 0.35)) * 100))
+        return f"🔉 音量与轻声档位（当前 {pct}%）"
+
     def _rebuild_tray_menu(self) -> None:
         menu = QtWidgets.QMenu()
         menu.setStyleSheet(MENU_STYLESHEET)
         menu.addAction(f"💬 召唤鲸鲸斗嘴 ({self.config.hotkey_display()})", self.toggle_chat_panel)
         menu.addAction("✨ 打开星环功能菜单", self.open_radial_menu)
-        menu.addAction("🍚 喂大肥鱼吃白饭", self.feed_white_rice)
+        menu.addAction("🍚 喂大肥鱼吃白饭（也支持直接拖文件/图片投喂！）", self.feed_white_rice)
         menu.addAction("🎭 触发大肥鱼整活名梗", self.trigger_meme_skit)
+        menu.addSeparator()
+        self._add_audio_and_comfort_submenus(menu)
         menu.addSeparator()
         menu.addAction("👀 偷看屏幕多模态吐槽", self.peek_screen_now)
         menu.addAction("📋 剪贴板快问（翻译/排错/点评）", self.ask_clipboard_now)
@@ -503,13 +617,17 @@ class JingJingPetWindow(QtWidgets.QWidget):
         menu.addAction("🎮 放手自己去玩", self.set_free_play)
         menu.addAction("🤫 切换安静/爱聊模式", self.toggle_quiet_mode)
         menu.addSeparator()
+        menu.addAction("🏠 召回主屏右下角", self.recall_home)
         menu.addAction("⚙ 打开设置中心", self.open_settings_dialog)
         menu.addAction("退出鲸鲸桌宠", self.quit_app)
         self.tray.setContextMenu(menu)
 
     def _on_tray_activated(self, reason: QtWidgets.QSystemTrayIcon.ActivationReason) -> None:
         if reason in (QtWidgets.QSystemTrayIcon.Trigger, QtWidgets.QSystemTrayIcon.DoubleClick):
-            self.toggle_chat_panel()
+            if self._click_through:
+                self.set_click_through(False)
+            else:
+                self.toggle_chat_panel()
 
     def _greet_on_launch(self) -> None:
         self.state = "SMUG"
@@ -541,7 +659,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
             self.bubble.hide()
 
         snap = self._get_fresh_scene()
-        self.sfx.play_event("wheel")
+        self.sfx.play_sfx_only("wheel")
         self.sprites.trigger_squash(1.08, 0.93)
         self.particles.emit_stars(self.width() * 0.5, self.height() * 0.5, 6)
         self.radial_menu.open_around(
@@ -609,6 +727,24 @@ class JingJingPetWindow(QtWidgets.QWidget):
             self.start_pomodoro(mins)
         elif act == "daily_report":
             self.open_daily_report()
+        elif act == "cross_screen":
+            self.start_cross_screen_patrol(manual=True)
+        elif act.startswith("cross_screen:dir:"):
+            self.start_cross_screen_patrol(direction=act.split(":", 2)[2], manual=True)
+        elif act.startswith("cross_screen:"):
+            try:
+                tidx = int(act.split(":", 1)[1])
+            except Exception:
+                tidx = None
+            self.start_cross_screen_patrol(target_idx=tidx, manual=True)
+        elif act == "toggle_click_through":
+            self.toggle_click_through()
+        elif act == "toggle_auto_dodge":
+            self.toggle_auto_dodge()
+        elif act == "volume_soft":
+            self.set_volume_preset("soft")
+        elif act == "volume_mute":
+            self.set_volume_preset("mute")
 
     # ---------------- Position Docking, Free-Play & Chattiness Controls ----------------
     def dock_bottom_left(self, silent: bool = False) -> None:
@@ -627,7 +763,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
         self.state_timer = 14.0
         self.sprites.facing_right = tx >= self.pos_x
         if not silent:
-            self.sfx.play_event("happy", fallback_sfx="click", exact_stem="happy_01")
+            self.sfx.play_sfx_only("click")
             self.say("收到~ 本鲸乖乖去左下角坐着晃脚脚，绝不挡你看屏幕！有事随时点我哦~", emotion="happy", duration_ms=4400)
 
     def dock_bottom_right(self, silent: bool = False) -> None:
@@ -646,7 +782,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
         self.state_timer = 14.0
         self.sprites.facing_right = tx >= self.pos_x
         if not silent:
-            self.sfx.play_event("happy", fallback_sfx="click", exact_stem="happy_01")
+            self.sfx.play_sfx_only("click")
             self.say("好哒，右下角黄金挂机位占领完毕！本大明星在这儿安安静静坐着陪你~", emotion="happy", duration_ms=4400)
 
     def set_free_play(self) -> None:
@@ -712,6 +848,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
         self.mind.mood += 9
         self.mind.affinity += 3
         self.mind.energy += 24
+        self.mind.hunger = min(100.0, getattr(self.mind, "hunger", 85.0) + 38.0)
         self.mind.save()
         self.chat_panel.refresh_all()
 
@@ -725,7 +862,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
             self.mind.save()
             self.state = "EAT_RICE"
             self.state_timer = 2.6
-            self.sfx.play_event("sleepy", fallback_sfx="rice", exact_stem="sleepy_01")
+            self.sfx.play_event("sleepy", fallback_sfx="rice", exact_stem="sleepy_01", priority=True)
             self.say(
                 f"嗝～连炫三大碗大白饭（累计 {bowls} 碗），本大肥鱼彻底晕碳啦……"
                 "我去抱尾巴眯一会儿，你的代码自己测完告诉我 Zzz 🍚💤",
@@ -736,7 +873,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
             QtCore.QTimer.singleShot(2700, self._enter_carb_coma)
             return
 
-        self.sfx.play_event("rice")
+        self.sfx.play_event("rice", priority=True)
         self.state = "EAT_RICE"
         self.state_timer = 5.2
         lines = [
@@ -761,7 +898,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
         if skit == "server_busy":
             self.state = "SERVER_BUSY"
             self.state_timer = 5.4
-            self.sfx.play_event("busy", fallback_sfx="splash", exact_stem="busy_01")
+            self.sfx.play_event("busy", fallback_sfx="splash", exact_stem="busy_01", priority=True)
             self.particles.emit_server_busy(self.width() * 0.5, self.height() * 0.36)
             self.say(
                 "⚠ 服务器繁忙，请稍后重试……（小声：其实是本鲸算力烧冒烟想去吃白饭了，测完告诉我略略略~）",
@@ -771,7 +908,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
         elif skit == "cinema":
             self.state = "CINEMA"
             self.state_timer = 5.2
-            self.sfx.play_event("cinema", exact_stem="cinema_01")
+            self.sfx.play_event("cinema", exact_stem="cinema_01", priority=True)
             self.sprites.trigger_bounce(-2.2)
             self.particles.emit_stars(self.width() * 0.5, self.height() * 0.38, 12)
             self.say(
@@ -782,7 +919,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
         elif skit == "beg_rice":
             self.state = "BEG_RICE"
             self.state_timer = 5.6
-            self.sfx.play_event("beg_rice", fallback_sfx="rice", exact_stem="beg_rice_01")
+            self.sfx.play_event("beg_rice", fallback_sfx="rice", exact_stem="beg_rice_01", priority=True)
             self.particles.emit_bubbles(self.width() * 0.5, self.height() * 0.42, 6)
             self.say(
                 f"呜呜呜主人～本鲸连一口白饭都没吃饱（累计才炫了 {self.mind.rice_bowls_fed} 碗），"
@@ -793,7 +930,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
         elif skit == "outsource":
             self.state = "SMUG"
             self.state_timer = 5.2
-            self.sfx.play_event("smug", fallback_sfx="wheel", exact_stem="smug_04")
+            self.sfx.play_event("smug", fallback_sfx="wheel", exact_stem="smug_04", priority=True)
             self.particles.emit_stars(self.width() * 0.5, self.height() * 0.36, 8)
             self.say(
                 "这活看着好费脑细胞呀…本鲸决定发扬职场精神，悄悄层层外包给隔壁千问和 Claude 大小姐干！"
@@ -804,7 +941,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
         else:
             self.state = "JUMP"
             self.state_timer = 3.2
-            self.sfx.play_event("greet", fallback_sfx="wheel", exact_stem="greet_04")
+            self.sfx.play_event("greet", fallback_sfx="wheel", exact_stem="greet_04", priority=True)
             self.sprites.trigger_bounce(-3.8)
             self.particles.emit_stars(self.width() * 0.5, self.height() * 0.42, 10)
             self.particles.emit_bubbles(self.width() * 0.5, self.height() * 0.55, 6)
@@ -859,19 +996,139 @@ class JingJingPetWindow(QtWidgets.QWidget):
 
     def toggle_voice(self) -> None:
         self.config.voice_pack_enabled = not getattr(self.config, "voice_pack_enabled", True)
+        if self.config.voice_pack_enabled and float(getattr(self.config, "voice_volume", 0.35)) <= 0.01:
+            self.config.voice_volume = 0.35
         if not self.config.voice_pack_enabled:
             self.sfx.stop_all()
             self.voice.stop_speaking()
         self.config.save()
+        self._rebuild_tray_menu()
         self.chat_panel.refresh_all()
         if self.config.voice_pack_enabled:
-            self.sfx.play_event("greet", fallback_sfx="wheel")
+            self.sfx.play_sfx_only("wheel")
         self.say(
-            "切~ 嫌本鲸吵啦？先闭麦静音，用眼神鄙视你！🔇" if not self.config.voice_pack_enabled else "大肥鱼语音包上线咯！0 显存占用随时陪你斗嘴！🔊😈",
+            "切~ 嫌本鲸吵啦？先闭麦静音，用眼神鄙视你！🔇" if not self.config.voice_pack_enabled else f"大肥鱼语音包上线咯（轻柔 {int(self.config.voice_volume*100)}% 音量，0 显存占用）！🔊😈",
             emotion="smug",
             speak_voice=False,
             duration_ms=3800,
         )
+
+    def set_volume_preset(self, preset: str) -> None:
+        """One-click gentle audio preset (mute / soft 35% / medium 65% / loud 95%)."""
+        presets = {
+            "mute": (False, 0.0, 0.0, "🔇 已切到静音模式：安静文字陪伴，绝不吵你干活~"),
+            "soft": (True, 0.35, 0.45, "🔉 已切到轻柔陪伴档（35% 音量 + 12 秒防刷屏冷却），耳朵超舒服~"),
+            "medium": (True, 0.65, 0.65, "🔊 已切到适中音量档（65%），清晰又元气！"),
+            "loud": (True, 0.95, 0.85, "📢 已切到响亮原声档（95%），大肥鱼火力全开啦！"),
+        }
+        vp, vv, sv, msg = presets.get(preset, presets["soft"])
+        self.config.voice_pack_enabled = vp
+        self.config.voice_volume = vv
+        self.config.sfx_volume = sv
+        if not vp:
+            self.sfx.stop_all()
+        self.config.save()
+        self._rebuild_tray_menu()
+        self.chat_panel.refresh_all()
+        if vp:
+            self.sfx.play_sfx_only("wheel")
+        self.say(msg, emotion="happy" if vp else "smug", speak_voice=False, duration_ms=3800)
+
+    def set_click_through(self, enabled: bool) -> None:
+        """Toggle Win32 WS_EX_TRANSPARENT so clicks pass straight through 鲸鲸 to underlying work windows."""
+        self._click_through = bool(enabled)
+        if self._click_through:
+            self.radial_menu.hide()
+            self._dodge_active = False
+            self._dodge_visual_t = 0.0
+            _set_win32_click_through(int(self.winId()), True)
+            self.setWindowOpacity(0.42)
+            self.say(
+                "👻 穿透模式开启！现在本鲸变半透明幽灵，你的鼠标可以直接穿透我点击底层窗口啦（点击右下角托盘图标可随时恢复）~",
+                emotion="smug",
+                duration_ms=4800,
+            )
+        else:
+            _set_win32_click_through(int(self.winId()), False)
+            self.setWindowOpacity(1.0)
+            self.sfx.play_sfx_only("wheel")
+            self.say("✨ 实体回归！本深海大明星重新接受摸头和投喂白饭咯~", emotion="happy", duration_ms=3400)
+        self._rebuild_tray_menu()
+
+    def toggle_click_through(self) -> None:
+        self.set_click_through(not self._click_through)
+
+    def toggle_auto_dodge(self) -> None:
+        self.config.auto_dodge_enabled = not getattr(self.config, "auto_dodge_enabled", False)
+        self.config.save()
+        if not self.config.auto_dodge_enabled and self._dodge_active:
+            self._dodge_active = False
+            self._dodge_visual_t = 0.0
+            if not self._click_through:
+                _set_win32_click_through(int(self.winId()), False)
+                self.setWindowOpacity(1.0)
+        self._rebuild_tray_menu()
+        self.say(
+            "🙈 自动躲猫猫已开启！鼠标靠近我时本鲸会自动半透明贴边避让，绝不挡住你的按钮~"
+            if self.config.auto_dodge_enabled
+            else "🙈 自动躲猫猫已关闭，本鲸大大方方坐着陪你！",
+            emotion="happy",
+            duration_ms=4200,
+        )
+
+    def start_cross_screen_patrol(
+        self,
+        target_idx: Optional[int] = None,
+        direction: str = "",
+        manual: bool = False,
+    ) -> None:
+        """Plan & launch a smooth multi-monitor WALK -> CLIMB/FALL -> WALK route across real monitor seams!"""
+        self.monitors.refresh()
+        if self.monitors.count < 2:
+            if manual:
+                self.say(
+                    "主人目前只检测到 1 块显示器哦~ 接上副屏后本鲸就能顺着边框在多个屏幕之间爬来爬去巡逻啦！🖥️",
+                    emotion="think",
+                    duration_ms=4500,
+                )
+            return
+
+        cur_nd = self._current_screen_node()
+        if direction and target_idx is None:
+            for seam in self.monitors.seams:
+                if seam.a == cur_nd.index and seam.direction == direction:
+                    target_idx = seam.b
+                    break
+            if target_idx is None and manual:
+                dir_cn = {"up": "上面", "down": "下面", "left": "左边", "right": "右边"}.get(direction, direction)
+                self.say(f"咦？当前这块「{cur_nd.label()}」的{dir_cn}没有接副屏呀~ 我随机换块副屏去逛逛！", emotion="think", duration_ms=3600)
+
+        tgt, waypoints = self.monitors.plan_cross_screen_route(
+            self.pos_x,
+            self.pos_y,
+            self.width(),
+            self.height(),
+            target_idx=target_idx,
+        )
+        if tgt is None or not waypoints:
+            return
+
+        self._cancel_icon_activities(restore_if_dragging=True)
+        self._screen_route = list(waypoints)
+        self._screen_route_target = tgt
+        self._screen_route_manual = manual
+        self._cross_visual_mode = waypoints[0][0]
+        self.state = "CROSS_SCREEN"
+        self.state_timer = 35.0
+        self.sfx.play_sfx_only("hop")
+        self.sprites.trigger_squash(0.90, 1.12)
+        self.particles.emit_stars(self.width() * 0.5, self.height() * 0.45, 7)
+        if manual or self.config.chattiness >= 2:
+            self.say(
+                f"出发探险！沿着屏幕边框爬去「{tgt.label()}」巡逻咯！🖥️✨",
+                emotion="excited",
+                duration_ms=4000,
+            )
 
     def open_settings_dialog(self) -> None:
         self._cancel_icon_activities(restore_if_dragging=True)
@@ -904,15 +1161,17 @@ class JingJingPetWindow(QtWidgets.QWidget):
 
     def recall_home(self) -> None:
         self._cancel_icon_activities(restore_if_dragging=True)
-        avail = self._screen_geom()
+        self.monitors.refresh()
+        primary = self.monitors.primary_node()
+        avail = primary.avail
         self.pos_x = float(avail.right() - self.width() - 48)
-        self.pos_y = self._floor_y()
+        self.pos_y = primary.floor_y(self.height())
         self.vel_x = self.vel_y = 0.0
         self.state = "JUMP"
         self.state_timer = 1.2
         self.move(int(self.pos_x), int(self.pos_y))
         self.particles.emit_stars(self.width() * 0.5, self.height() * 0.5, 9)
-        self.say("瞬移回大本营啦！哼哼，想抓本鲸还早着呢~", emotion="excited")
+        self.say("瞬移回主屏大本营啦！哼哼，想抓本鲸还早着呢~", emotion="excited")
 
     def restore_dragged_icons(self) -> None:
         cnt = self.scanner.restore_all_icons()
@@ -932,6 +1191,9 @@ class JingJingPetWindow(QtWidgets.QWidget):
         self._climb_waypoints.clear()
         self._climb_icons.clear()
         self._climb_names.clear()
+        self._screen_route.clear()
+        self._screen_route_target = None
+        self._screen_route_manual = False
         self._drag_icon_live_pos = None
         self.sprites.lean_dir = 0
         if restore_if_dragging and self._drag_icon_obj is not None and self.config.auto_restore_dragged_icon:
@@ -1203,7 +1465,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
         )
 
     def _on_pomodoro_finished(self, minutes: int) -> None:
-        self.sfx.play_event("pomodoro", fallback_sfx="pomodoro_done")
+        self.sfx.play_event("pomodoro", fallback_sfx="pomodoro_done", priority=True)
         self.daily_stats.ensure_today()
         self.daily_stats.pomodoros_done += 1
         self.daily_stats.save()
@@ -1223,12 +1485,12 @@ class JingJingPetWindow(QtWidgets.QWidget):
         )
 
     def _on_pomodoro_cancelled(self) -> None:
-        self.sfx.play_event("click")
+        self.sfx.play_sfx_only("click")
         self.say("番茄钟提前收摊啦~ 休息一下也好，别忘了随时喊本鲸继续监工哦！", emotion="smug", duration_ms=3800)
 
     def open_daily_report(self) -> None:
         """Open the 3:4 Xiaohongshu / WeChat Moments shareable Daily Focus & Rice Report card."""
-        self.sfx.play_event("peek", fallback_sfx="wheel", exact_stem="peek_03")
+        self.sfx.play_sfx_only("wheel")
         self._sync_daily_tokens()
         self.daily_stats.save()
         self._settings_open = True
@@ -1245,6 +1507,8 @@ class JingJingPetWindow(QtWidgets.QWidget):
                 snap = self.scene.current_snapshot()
                 label = snap.app_short_name() if snap.mode == "APP" else "Windows 桌面"
                 self.daily_stats.record_active_slice(label, 10.0)
+                # Gentle passive hunger decay (~11.5 / hour while active) -> silent cute BEG_RICE pose when < 25!
+                self.mind.hunger = max(0.0, float(getattr(self.mind, "hunger", 85.0)) - 0.032)
             self._stats_tick_count += 1
             if self._stats_tick_count % 6 == 0:
                 self._sync_daily_tokens()
@@ -1966,7 +2230,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
         self._cancel_icon_activities(restore_if_dragging=True)
         self.state = "PAT"
         self.state_timer = 3.2
-        self.sfx.play_event("pat")
+        self.sfx.play_event("pat", priority=True)
         self.sprites.trigger_squash(1.13, 0.87)
         self.particles.emit_hearts(self.width() * 0.5, self.height() * 0.28, 7)
         self.particles.emit_stars(self.width() * 0.5, self.height() * 0.3, 5)
@@ -1994,7 +2258,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
         self._cancel_icon_activities(restore_if_dragging=True)
         self.state = "POUT"
         self.state_timer = 3.8
-        self.sfx.play_event("pout", fallback_sfx="splash")
+        self.sfx.play_event("pout", fallback_sfx="splash", priority=True)
         self.sprites.trigger_squash(0.87, 1.15)
         self.particles.emit_splash(self.width() * 0.72, self.height() * 0.74, 11)
         self.say(
@@ -2019,6 +2283,82 @@ class JingJingPetWindow(QtWidgets.QWidget):
             ]),
             emotion="smug",
             duration_ms=4000,
+        )
+
+    # ---------------- Drag-and-Drop Anything to Feed 大肥鱼! ----------------
+    def dragEnterEvent(self, event: QtGui.QDragEnterEvent) -> None:
+        mime = event.mimeData()
+        if mime is not None and (mime.hasUrls() or mime.hasText()):
+            event.acceptProposedAction()
+            self._drop_hovering = True
+            self.sprites.trigger_squash(1.08, 0.93)
+            self.update()
+        else:
+            event.ignore()
+
+    def dragLeaveEvent(self, event: QtGui.QDragLeaveEvent) -> None:
+        self._drop_hovering = False
+        self.update()
+        event.accept()
+
+    def dropEvent(self, event: QtGui.QDropEvent) -> None:
+        self._drop_hovering = False
+        self.update()
+        mime = event.mimeData()
+        if mime is None:
+            event.ignore()
+            return
+        snack: Optional[DroppedSnack] = None
+        if mime.hasUrls():
+            for u in mime.urls():
+                if u.isLocalFile():
+                    snack = parse_dropped_file(Path(u.toLocalFile()))
+                    break
+        if snack is None and mime.hasText():
+            snack = parse_dropped_text(mime.text())
+        if snack is None:
+            event.ignore()
+            return
+        event.acceptProposedAction()
+        self._consume_dropped_snack(snack)
+
+    def _consume_dropped_snack(self, snack: DroppedSnack) -> None:
+        if snack.kind == "unsupported":
+            self.sfx.play_sfx_only("click")
+            self.say(snack.note or "这个文件本鲸啃不动啦~", emotion="pout", duration_ms=5200)
+            return
+
+        self._cancel_icon_activities(restore_if_dragging=True)
+        self._last_user_chat_text = ""
+        self.mind.snacks_fed += 1
+        self.mind.mood += 6.0
+        self.mind.affinity += 2.0
+        self.mind.hunger = min(100.0, float(getattr(self.mind, "hunger", 85.0)) + 28.0)
+        self.mind.save()
+        self.daily_stats.ensure_today()
+        self.daily_stats.chats_count += 1
+        self.sfx.play_event("rice", priority=True)
+        self.sprites.trigger_squash(1.16, 0.85)
+        self.particles.emit_rice_bowl(self.width() * 0.5, self.height() * 0.45)
+        self.particles.emit_stars(self.width() * 0.5, self.height() * 0.35, 9)
+
+        self.state = "EAT_RICE"
+        self.state_timer = 24.0
+        self.emotion = "eat_rice"
+        self.chat_panel.set_thinking(True)
+        self.chat_panel.refresh_all()
+        self.bubble.show_message(
+            f"🍚 嚼嚼嚼…正在光速消化你投喂的「{snack.title[:22]}」…",
+            emotion="eat_rice",
+            is_thought=True,
+            duration_ms=16000,
+        )
+        anchor = self.geometry().adjusted(0, -64, 0, 0) if self.pomodoro.isVisible() else self.geometry()
+        self.bubble.follow_anchor(anchor, self._screen_geom())
+        self.brain.eat_dropped_snack_async(
+            snack,
+            on_done=lambda res: self._chat_done_sig.emit(res),
+            on_partial=lambda txt: self._chat_partial_sig.emit(txt),
         )
 
     def mousePressEvent(self, event: QtGui.QMouseEvent) -> None:
@@ -2125,9 +2465,11 @@ class JingJingPetWindow(QtWidgets.QWidget):
         menu.setStyleSheet(MENU_STYLESHEET)
         menu.addAction("✨ 打开星环快捷菜单（左键点击鲸鲸）", self.open_radial_menu)
         menu.addAction(f"💬 和鲸鲸斗嘴 / 发指令 ({self.config.hotkey_display()})", self.toggle_chat_panel)
-        menu.addAction("🍚 喂大肥鱼吃白饭", self.feed_white_rice)
+        menu.addAction("🍚 喂大肥鱼吃白饭（也支持直接拖文件/图片投喂！）", self.feed_white_rice)
         menu.addAction("🎭 触发大肥鱼名梗（服务器繁忙/绝对电影/讨饭）", self.trigger_meme_skit)
         menu.addAction("😈 立刻挑事斗嘴 / 偷看脑洞", lambda: self._trigger_autonomous_thought(force=True))
+        menu.addSeparator()
+        self._add_audio_and_comfort_submenus(menu)
         menu.addSeparator()
         menu.addAction("👀 偷看屏幕多模态吐槽", self.peek_screen_now)
         menu.addAction("📋 剪贴板快问（翻译/排错/点评）", self.ask_clipboard_now)
@@ -2173,13 +2515,8 @@ class JingJingPetWindow(QtWidgets.QWidget):
         act_sleep = menu.addAction("😴 抱尾巴打盹" if self.state != "SLEEP" else "☀ 叫醒鲸鲸")
         act_sleep.triggered.connect(self._toggle_sleep)
 
-        act_voice = menu.addAction("🔊 语音播报")
-        act_voice.setCheckable(True)
-        act_voice.setChecked(self.config.voice_enabled)
-        act_voice.triggered.connect(self.toggle_voice)
-
         menu.addSeparator()
-        menu.addAction("🏠 回到右下角", self.recall_home)
+        menu.addAction("🏠 召回主屏右下角", self.recall_home)
         menu.addAction("⚙ 模型与桌宠设置", self.open_settings_dialog)
         menu.addAction("退出鲸鲸", self.quit_app)
         menu.exec(global_pos)
@@ -2233,6 +2570,8 @@ class JingJingPetWindow(QtWidgets.QWidget):
         # ---- State-Specific Physics & Locomotion (frozen in place while radial menu or settings is open!) ----
         if self._is_ui_pinned():
             pass
+        elif self.state == "CROSS_SCREEN":
+            self._tick_cross_screen(dt)
         elif self.state == "FALL":
             self._tick_fall(dt, avail, floor_y)
 
@@ -2277,8 +2616,56 @@ class JingJingPetWindow(QtWidgets.QWidget):
                 self.state_timer = 1.5
                 self.move(int(self.pos_x), int(self.pos_y))
 
+        # ---- Silent Gaze Facing Follow & Edge Auto-Dodge (Heavy-Work Comfort!) ----
+        if not self._dragging and not self._is_ui_pinned():
+            cursor = QtGui.QCursor.pos()
+            if (
+                getattr(self.config, "silent_gaze_enabled", True)
+                and not self.config.mouse_follow_enabled
+                and self.state in ("IDLE", "SIT", "BEG_RICE")
+                and (now - self._last_gaze_flip_ts) >= 0.65
+            ):
+                pet_cx = self.pos_x + self.width() * 0.5
+                pet_cy = self.pos_y + self.height() * 0.5
+                dx_g = cursor.x() - pet_cx
+                if 70 < abs(dx_g) < 420 and abs(cursor.y() - pet_cy) < 260:
+                    want_right = dx_g > 0
+                    if want_right != self.sprites.facing_right:
+                        self.sprites.facing_right = want_right
+                        self._last_gaze_flip_ts = now
+
+            if getattr(self.config, "auto_dodge_enabled", False) and not self._click_through:
+                hit_rect = self.geometry().adjusted(-22, -22, 22, 22)
+                leave_rect = self.geometry().adjusted(-44, -44, 44, 44)
+                can_dodge = self.state in ("IDLE", "SIT", "SLEEP", "BEG_RICE", "SMUG")
+                if not self._dodge_active:
+                    if can_dodge and hit_rect.contains(cursor):
+                        self._dodge_hover_sec += dt
+                        if self._dodge_hover_sec >= 0.16:
+                            self._dodge_active = True
+                            self._dodge_dir = 1 if (self.pos_x + self.width() * 0.5) >= avail.center().x() else -1
+                            _set_win32_click_through(int(self.winId()), True)
+                    else:
+                        self._dodge_hover_sec = 0.0
+                else:
+                    if not leave_rect.contains(cursor) or not can_dodge:
+                        self._dodge_active = False
+                        self._dodge_hover_sec = 0.0
+                        _set_win32_click_through(int(self.winId()), False)
+
+                target_t = 1.0 if self._dodge_active else 0.0
+                if abs(self._dodge_visual_t - target_t) > 0.005:
+                    self._dodge_visual_t += (target_t - self._dodge_visual_t) * min(1.0, dt * 11.0)
+                    self.setWindowOpacity(1.0 - 0.72 * self._dodge_visual_t)
+                elif self._dodge_visual_t != target_t:
+                    self._dodge_visual_t = target_t
+                    self.setWindowOpacity(0.28 if self._dodge_active else 1.0)
+
+        if self._music_playing_scene and self.state in ("IDLE", "SIT"):
+            self._music_phase += dt * 3.8
+
         # ---- Autonomous Play Scheduler (paused whenever radial menu or settings is open!) ----
-        if not self._is_ui_pinned() and self.state not in ("DRAG", "FALL", "THINK", "PULL_ICON", "HOP_ICONS", "CLIMB"):
+        if not self._is_ui_pinned() and self.state not in ("DRAG", "FALL", "THINK", "PULL_ICON", "HOP_ICONS", "CLIMB", "CROSS_SCREEN"):
             self.state_timer -= dt
             if self.state_timer <= 0:
                 if self.state == "WALK":
@@ -2306,7 +2693,8 @@ class JingJingPetWindow(QtWidgets.QWidget):
                         self.state_timer = 5.0
 
         self._drag_vx *= 0.86
-        self.sprites.update(dt, self.state, self.is_speaking, self._drag_vx)
+        anim_state = self._cross_visual_mode if self.state == "CROSS_SCREEN" else self.state
+        self.sprites.update(dt, anim_state, self.is_speaking, self._drag_vx)
         self.particles.update(dt)
 
         if self.pomodoro.isVisible():
@@ -2318,10 +2706,12 @@ class JingJingPetWindow(QtWidgets.QWidget):
         # Adaptive low-CPU frame pacing: 60 FPS during motion/particles, ~22 FPS when calmly resting!
         needs_high_fps = (
             self._dragging
-            or self.state in ("WALK", "FALL", "DRAG", "HOP_ICONS", "CLIMB", "PULL_ICON", "JUMP", "SERVER_BUSY")
+            or self.state in ("WALK", "FALL", "DRAG", "HOP_ICONS", "CLIMB", "PULL_ICON", "JUMP", "SERVER_BUSY", "CROSS_SCREEN")
             or bool(self.particles.particles)
             or abs(self.sprites.scale_x.velocity) > 0.05
             or abs(self.sprites.tilt_deg.velocity) > 0.4
+            or (0.01 < self._dodge_visual_t < 0.99)
+            or self._drop_hovering
         )
         target_ms = 16 if needs_high_fps else 45
         if self._frame_timer.interval() != target_ms:
@@ -2329,16 +2719,63 @@ class JingJingPetWindow(QtWidgets.QWidget):
 
         self.update()
 
+    def _tick_cross_screen(self, dt: float) -> None:
+        """Execute smooth multi-monitor WALK / CLIMB / FALL waypoint sequence across monitor seams."""
+        if not self._screen_route:
+            tgt = self._screen_route_target
+            was_manual = self._screen_route_manual
+            self._screen_route_target = None
+            self._screen_route_manual = False
+            self.state = "SMUG" if was_manual else "SIT"
+            self.state_timer = 4.6 if was_manual else random.uniform(12.0, 22.0)
+            self.sprites.trigger_squash(1.18, 0.82)
+            self.particles.emit_stars(self.width() * 0.5, self.height() * 0.42, 9)
+            self.particles.emit_bubbles(self.width() * 0.5, self.height() * 0.72, 5)
+            self._rebuild_tray_menu()
+            if tgt is not None and (was_manual or self.config.chattiness >= 2):
+                self.say(
+                    f"顺利登顶「{tgt.label()}」！跨屏巡逻大成功，这块屏幕的风景也挺不错嘛~ 😈🖥️",
+                    emotion="smug",
+                    duration_ms=4200,
+                )
+            return
+
+        mode, tx, ty = self._screen_route[0]
+        self._cross_visual_mode = mode
+        dx = tx - self.pos_x
+        dy = ty - self.pos_y
+        dist = math.hypot(dx, dy)
+        speed = 148.0 if mode == "CLIMB" else (315.0 if mode == "FALL" else 195.0)
+        if abs(dx) > 6:
+            self.sprites.facing_right = dx > 0
+
+        self._cross_trail_timer -= dt
+        if self._cross_trail_timer <= 0:
+            self._cross_trail_timer = 0.24
+            self.particles.emit_bubbles(self.width() * 0.5, self.height() * 0.65, 1)
+
+        if dist <= speed * dt + 4.0:
+            self.pos_x, self.pos_y = tx, ty
+            self.move(int(self.pos_x), int(self.pos_y))
+            self._screen_route.pop(0)
+            self.sprites.trigger_squash(1.10, 0.90)
+        else:
+            self.pos_x += (dx / dist) * speed * dt
+            self.pos_y += (dy / dist) * speed * dt
+            self.move(int(self.pos_x), int(self.pos_y))
+
     def _tick_fall(self, dt: float, avail: QtCore.QRect, floor_y: float) -> None:
         self.vel_y += 1650.0 * dt
         self.pos_x += self.vel_x * dt
         self.vel_x *= 0.96
         next_y = self.pos_y + self.vel_y * dt
 
-        if self.pos_x < avail.left():
+        multi_on = getattr(self.config, "multi_monitor_enabled", True) and self.monitors.count >= 2
+        cur_nd = self._current_screen_node()
+        if self.pos_x < avail.left() and not (multi_on and self.monitors._has_seam(cur_nd.index, "left")):
             self.pos_x = float(avail.left())
             self.vel_x = abs(self.vel_x) * 0.5
-        elif self.pos_x > avail.right() - self.width():
+        elif self.pos_x > avail.right() - self.width() and not (multi_on and self.monitors._has_seam(cur_nd.index, "right")):
             self.pos_x = float(avail.right() - self.width())
             self.vel_x = -abs(self.vel_x) * 0.5
 
@@ -2480,7 +2917,7 @@ class JingJingPetWindow(QtWidgets.QWidget):
                 self._hop_index += 1
                 self._hop_subphase = "pause"
                 self._hop_t = 0.0
-                self.sfx.play_event("hop")
+                self.sfx.play_sfx_only("hop")
                 self.sprites.trigger_squash(1.26, 0.74)
                 self.particles.emit_ripple(self.width() * 0.5, self.height() * 0.90)
                 self.particles.emit_stars(self.width() * 0.5, self.height() * 0.85, 6)
@@ -2536,19 +2973,26 @@ class JingJingPetWindow(QtWidgets.QWidget):
             self.move(int(self.pos_x), int(self.pos_y))
 
     def _pick_next_autonomous_play(self) -> None:
-        """Natural anti-repeat behavior scheduler respecting behavior_mode & activity_level."""
+        """Natural anti-repeat behavior scheduler respecting behavior_mode, hunger, multi-monitor & night mood."""
+        # 0) Silent adorable empty-bowl pose when hungry (hunger < 25, ZERO loud voice/popup!)
+        if float(getattr(self.mind, "hunger", 85.0)) < 25.0 and self.state in ("IDLE", "SIT") and random.random() < 0.45:
+            self.state = "BEG_RICE"
+            self.state_timer = random.uniform(12.0, 20.0)
+            return
+
         # 1) Corner-docked or Focus-Quiet modes: stay politely in place!
         if self.config.behavior_mode in ("DOCK_BL", "DOCK_BR", "FOCUS_QUIET"):
-            if self.mind.energy < 22 and self.state != "SLEEP":
+            late_night = 0 <= datetime.now().hour < 5
+            if (self.mind.energy < 22 or (late_night and random.random() < 0.25)) and self.state != "SLEEP":
                 self.state = "SLEEP"
-                self.state_timer = random.uniform(18.0, 30.0)
+                self.state_timer = random.uniform(18.0, 32.0)
             else:
                 self.state = random.choice(["SIT", "SIT", "IDLE"])
                 self.state_timer = random.uniform(16.0, 30.0)
             return
 
-        # 2) Sleep when tired
-        if self.mind.energy < 20 and self.state != "SLEEP":
+        # 2) Sleep when tired or cozy late-night (00:00 - 05:00)
+        if (self.mind.energy < 20 or (0 <= datetime.now().hour < 5 and random.random() < 0.22)) and self.state != "SLEEP":
             self.state = "SLEEP"
             self.state_timer = random.uniform(16.0, 26.0)
             return
@@ -2572,6 +3016,8 @@ class JingJingPetWindow(QtWidgets.QWidget):
             return
 
         pool = ["wander", "smug"]
+        if getattr(self.config, "multi_monitor_enabled", True) and self.monitors.count >= 2:
+            pool.append("cross_screen")
         if self.config.icon_interaction_enabled:
             pool.extend(["lean", "hop", "climb"])
             if self.config.allow_real_icon_drag:
@@ -2586,7 +3032,9 @@ class JingJingPetWindow(QtWidgets.QWidget):
         if len(self._recent_actions) > 6:
             self._recent_actions = self._recent_actions[-6:]
 
-        if choice == "lean":
+        if choice == "cross_screen":
+            self.start_cross_screen_patrol(manual=False)
+        elif choice == "lean":
             self.start_lean_icon()
         elif choice == "drag":
             self.start_drag_icon()
@@ -2608,8 +3056,13 @@ class JingJingPetWindow(QtWidgets.QWidget):
         painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform, True)
 
         w, h = self.width(), self.height()
-        # During the smug show-off subphase of PULL_ICON, display smug_gremlin face!
-        render_state = "SMUG" if (self.state == "PULL_ICON" and self._drag_icon_phase == "smug") else self.state
+        # During CROSS_SCREEN use live WALK/CLIMB/FALL sprite; during smug subphase of PULL_ICON show smug face!
+        if self.state == "CROSS_SCREEN":
+            render_state = self._cross_visual_mode
+        elif self.state == "PULL_ICON" and self._drag_icon_phase == "smug":
+            render_state = "SMUG"
+        else:
+            render_state = self.state
         pm = self.sprites.current_pixmap(render_state, self.is_speaking, self.emotion)
         if pm.isNull():
             return
@@ -2636,9 +3089,12 @@ class JingJingPetWindow(QtWidgets.QWidget):
         pivot_x = w * 0.5
         pivot_y = h * (0.18 if render_state == "DRAG" else (0.5 if render_state == "CLIMB" else 0.94))
 
+        dodge_shift_x = self._dodge_dir * (w * 0.34) * self._dodge_visual_t
+        music_tilt = (math.sin(self._music_phase) * 3.4) if (self._music_playing_scene and render_state in ("IDLE", "SIT")) else 0.0
+
         painter.save()
-        painter.translate(pivot_x, pivot_y + self.sprites.offset_y.value)
-        painter.rotate(self.sprites.tilt_deg.value)
+        painter.translate(pivot_x + dodge_shift_x, pivot_y + self.sprites.offset_y.value)
+        painter.rotate(self.sprites.tilt_deg.value + music_tilt)
         painter.scale(sx, sy)
         painter.translate(-pivot_x, -pivot_y)
 
@@ -2646,6 +3102,20 @@ class JingJingPetWindow(QtWidgets.QWidget):
         target_rect = QtCore.QRectF(pad, pad, w - pad * 2, h - pad * 2)
         painter.drawPixmap(target_rect, pm, QtCore.QRectF(pm.rect()))
         painter.restore()
+
+        # Luminous sapphire drop-target halo when user drags a file/image/text over 鲸鲸!
+        if self._drop_hovering:
+            halo_rect = QtCore.QRectF(8, 8, w - 16, h - 16)
+            painter.setBrush(QtGui.QColor(56, 152, 255, 36))
+            painter.setPen(QtGui.QPen(QtGui.QColor(140, 224, 255, 235), 2.8, QtCore.Qt.DashLine))
+            painter.drawRoundedRect(halo_rect, 28, 28)
+            badge = QtCore.QRectF(w * 0.14, 14, w * 0.72, 28)
+            painter.setBrush(QtGui.QColor(12, 34, 78, 228))
+            painter.setPen(QtGui.QPen(QtGui.QColor(168, 228, 255, 220), 1.4))
+            painter.drawRoundedRect(badge, 14, 14)
+            painter.setPen(QtGui.QColor(240, 250, 255))
+            painter.setFont(QtGui.QFont("Microsoft YaHei UI", 9, QtGui.QFont.Bold))
+            painter.drawText(badge, QtCore.Qt.AlignCenter, "🍚 松手投喂大肥鱼！")
 
         # While pulling a REAL native desktop icon, draw a shimmering ocean tug-rope toward the REAL icon!
         if self.state == "PULL_ICON" and self._drag_icon_phase in ("pull", "return", "strain_fail") and self._drag_icon_live_pos is not None:

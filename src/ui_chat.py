@@ -367,7 +367,17 @@ class ChatPanelWindow(QtWidgets.QWidget):
         self.lbl_eng.setText(f"🍚 {self.mind.rice_bowls_fed}碗·{tok_s}t")
         has_key = bool(self.config.effective_api_key())
         self.lbl_model.setText(f"✦ {self.config.model}" if has_key else "离线人设模式")
-        self.btn_voice.setText("🔊" if getattr(self.config, "voice_pack_enabled", True) else "🔇")
+        vp = getattr(self.config, "voice_pack_enabled", True)
+        vv = float(getattr(self.config, "voice_volume", 0.35))
+        if (not vp) or vv <= 0.01:
+            self.btn_voice.setText("🔇")
+            self.btn_voice.setToolTip("语音已静音（点击开启轻柔语音包）")
+        elif vv <= 0.50:
+            self.btn_voice.setText("🔉")
+            self.btn_voice.setToolTip(f"轻柔语音包已开启（{int(round(vv * 100))}% 音量，点击静音）")
+        else:
+            self.btn_voice.setText("🔊")
+            self.btn_voice.setToolTip(f"语音包已开启（{int(round(vv * 100))}% 音量，点击静音）")
         self.refresh_content()
 
     def refresh_content(self) -> None:
